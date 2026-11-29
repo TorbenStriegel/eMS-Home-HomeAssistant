@@ -19,6 +19,13 @@ from test_protocol import channel, decode_smart_meter_frame, gdr_frame
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components/ems_home"
+DOCS = ROOT / "docs"
+
+
+def documentation_text() -> str:
+    """Every shipped page. Claims about behaviour live in docs/, not the landing README."""
+    parts = [p.read_text() for p in sorted(DOCS.glob("*.md"))]
+    return "\n".join(parts)
 
 
 def test_shipped_versions_match_manifest():
@@ -31,21 +38,35 @@ def test_shipped_versions_match_manifest():
     assert "img.shields.io/github/v/release/" in readme
 
 
-def test_readme_matches_meter_timeout():
+def test_readme_is_the_landing_page():
     readme = (ROOT / "README.md").read_text()
-    assert f"silent for {METER_READ_TIMEOUT:g} s" in readme
+    assert "docs/README.md" in readme
+    index = (DOCS / "README.md").read_text()
+    for name in (
+        "GUIDE.md", "configuration.md", "card.md", "entities.md", "history.md",
+        "notifications.md", "troubleshooting.md", "development.md",
+    ):
+        assert f"]({name})" in index
+        assert (DOCS / name).is_file()
+    # The reference tables moved out of the page HACS renders.
+    assert "## Entities" not in readme
+    assert "## Charging history" not in readme
+
+
+def test_readme_matches_meter_timeout():
+    assert f"silent for {METER_READ_TIMEOUT:g} s" in documentation_text()
 
 
 @pytest.mark.parametrize("claim", ["cadence", "finish", "pv_cost"])
 def test_readme_debug_cadence_and_finish_conditions(claim):
-    readme = (ROOT / "README.md").read_text()
+    docs = documentation_text()
     if claim == "cadence":
-        assert "on every third poll that succeeds" in readme
+        assert "on every third poll that succeeds" in docs
     elif claim == "finish":
-        event_row = next(line for line in readme.splitlines() if line.startswith("| `ems_home_charging_finished`"))
+        event_row = next(line for line in docs.splitlines() if line.startswith("| `ems_home_charging_finished`"))
         assert "still plugged in" in event_row
     else:
-        assert "prices grid energy and, when configured, the PV share" in readme
+        assert "prices grid energy and, when configured, the PV share" in docs
 
 
 @pytest.mark.parametrize("language", ["strings", "de", "en"])
@@ -56,13 +77,13 @@ def test_translated_debug_cadence_matches_poll_counter(language):
 
 
 def test_readme_entity_examples_use_translated_names():
-    readme = (ROOT / "README.md").read_text()
+    docs = documentation_text()
     for language in ("en", "de"):
         strings = json.loads((COMPONENT / f"translations/{language}.json").read_text())
         for key in ("evse_session_energy", "evse_session_energy_grid", "evse_session_energy_pv", "evse_session_cost", "evse_session_saved"):
             name = strings["entity"]["sensor"][key]["name"]
             slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
-            assert f"sensor.<device>_{slug}" in readme
+            assert f"sensor.<device>_{slug}" in docs
 
 
 @pytest.mark.parametrize("language", ["strings", "de", "en"])

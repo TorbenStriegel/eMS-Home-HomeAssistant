@@ -1,0 +1,271 @@
+# Charging history
+
+[Documentation](README.md) · [Guide](GUIDE.md)
+
+Every finished charge is recorded in a separate store per config entry
+(`ems_home.<entry_id>.history`), including start/end times, energy, grid share,
+tariffs, cost, saving, mode, vehicle and restart/gap markers.
+
+The file lives in Home Assistant's local `.storage` directory, independently of
+the Recorder database: a Recorder purge does not delete this history. Back it up
+with your configuration. History is enabled by default; disabling it stops new
+recording without backfilling missed charges when enabled again. Test notifications
+and `set_last_session` do not create history entries. Removing the integration's
+config entry deletes its history store, so export first.
+
+**Privacy:** optional vehicle names are copied from the configured vehicle sensor
+while a charge runs and retained in local session records and per-vehicle
+monthly totals. They are not anonymized. History is not uploaded by this integration;
+Home Assistant entities, backups, exports and any automations you configure can
+still expose these names. Treat them as personal data.
+
+**Estimated, not billing-grade:** energy is integrated from sampled power, not
+read from a certified session meter. The grid/PV split is also an estimate; battery
+discharge counts as own generation. Records and aggregate sensors carry
+`estimated: true`. Gaps, restarts and suspicious timestamps are flagged, but energy
+from periods without readings cannot be reconstructed. Prices are snapshots at
+completion: changing a tariff does not recalculate old sessions.
+
+## Period sensors
+
+Four ordinary energy sensors show completed charges in kWh:
+
+| Key / unique-ID suffix | Name | Period |
+|---|---|---|
+| `history_week` | Charging history week | Current ISO week, starting Monday |
+| `history_month` | Charging history month | Current calendar month |
+| `history_year` | Charging history year | Current calendar year |
+| `history_total` | Charging history total | All recorded charges |
+
+Each charge's complete energy and charging duration count toward its **local start
+time**, even across midnight, month boundaries or daylight-saving changes. Running
+charges are not included until they finish. Periods use Home Assistant's time zone;
+`period_start` is inclusive and `period_end` exclusive. Both are local ISO timestamps,
+or `null` for the unbounded total.
+
+Attributes: `sessions`, `energy_grid_kwh`, `energy_pv_kwh`, `cost`, `saved`,
+`priced_sessions`, `avg_kwh`, `max_kwh`, `min_kwh`, `duration_min`, `period_start`,
+`period_end` and `estimated: true`. Energy is rounded to 3 decimals and charging time
+to 1 decimal minute, after summing integer Wh and seconds. `by_vehicle` is present
+only when recorded vehicle names exist and maps each name to `sessions`,
+`energy_kwh` and `cost`; unnamed charges still count in the overall summary.
+
+Costs and savings sum the stored amounts in EUR (3 decimals), not today's tariffs.
+`priced_sessions` counts charges with a stored cost; unpriced charges contribute
+energy and duration but not money. `cost` is `null` without priced charges; `saved`
+is `null` without recorded savings (including PV-only tariffs without a grid price).
+Empty periods show zero energy/counts/duration and `null` costs/savings.
+`price_per_kwh` is the average paid per kWh over the **priced** charges of the period;
+unpriced charges never dilute it. Monthly archives from before the priced-energy counter
+existed estimate that share from their session counts, so an old month cannot halve the
+average.
+
+All four sensors use `state_class: total`, not `total_increasing`, because deleting
+an entry can reduce the value. Week/month/year expose `last_reset` at the period's
+start (UTC); the total has no reset. Stored history remains readable during device
+outages; a history load failure makes these sensors unavailable rather than showing
+a misleading zero. Existing session sensors and their attributes are unchanged.
+
+## History in the card
+
+Use **History** (**Verlauf** in German) in the bundled `custom:ems-home-card`.
+The history module loads only when opened. Week/month/year/total tabs show session
+count, energy/average, cost and saving; an optional vehicle filter narrows the
+selection. Week and month draw one bar per day (7 and 30), year and total one bar
+per month for the last twelve months, across all vehicles and independently of
+the list filter. The newest-first session list loads in pages
+of 20 with **Load more**. Expand a row for start/end, duration, grid/PV energy,
+stored tariffs, mode, end reason and estimated/gap/restart indicators.
+Deleting a session requires confirmation and updates the period totals; it does
+not change the last-session snapshot or control the wallbox. With several entries,
+select the device through entity mappings or an explicit card `entry_id`.
+
+How the window opens is set with the card's `history:` block (see
+[card configuration](card.md#card-configuration)): the starting period and chart, a heading, a
+preset vehicle, and whether the session list and the CSV download appear. Unlike
+the standalone history card, the window shows the session list by default, because
+it is the place to look at single charges. `show_history: false` removes the button.
+
+## Standalone history cards
+
+Two extra cards show the same data without the energy-flow card. Both are registered
+automatically, need no resource entry and open immediately:
+
+![History card with the export button and the selected bar](history-card-full.png)
+
+The compact layout is the same card as a tile:
+
+<img src="history-card-compact.png" alt="Compact history tile" width="390">
+
+```yaml
+type: custom:ems-home-history-card   # full view: filters, KPIs, chart, session list
+period: month                        # week | month | year | total (start value)
+layout: full                         # full | compact (see below)
+metric: energy                       # energy = kWh, cost = paid and avoided money
+vehicle: "Polestar 2"                # optional, preset for the vehicle filter
+title: Charging history             # optional, replaces the heading
+show_export: true                    # download symbol, default true
+```
+
+```yaml
+type: custom:ems-home-history-chart  # KPIs and the month bars only
+period: month
+months: 12                           # 6–24 bars, default 12
+metric: energy                       # energy = kWh, cost = paid and avoided money
+title: Ladeauswertung                # optional
+show_export: true                    # download symbol, default true
+```
+
+The chart follows the selected period: **week and month draw one bar per day**
+(7 or 30 days), **year and total draw one bar per month**. These are rolling windows
+(the last 7 days, the last 30 days, the last twelve months), while the KPI figures come
+from the period sensor and therefore describe the calendar week, month or year. The
+export follows the chart, not the figures. The `months` option only
+applies to the monthly view. The chart switches between **energy** and **money** with
+the `kWh` / `€` control, and `metric` sets the starting view.
+
+In money mode every period gets **one bar with two segments**: the amount actually
+**paid** sits at the bottom (solid), the **saved** amount above it (hatched). A note
+under the chart says what the height means ("Der Balken zeigt Kosten und Ersparnis
+zusammen"), because the two figures are not both expenses: the paid amount already
+includes the PV share at its own tariff, and the saving is a cost that never occurred.
+The sum is a reading aid, never a stored value, and it is deliberately not called
+"without PV" — that counterfactual would only hold while the PV tariff is below the grid
+tariff. Months without a recorded saving show only the paid segment and say "unknown".
+
+**`layout: compact` is a tile, not a second full view.** It keeps the title with the
+period range, two figures (cost and saving, or energy and sessions for `metric: energy`)
+and the bars, and it drops everything interactive: no period tabs, no kWh/€ switch, no
+day arrows, no selection line, no legend, no session list. The only exception is a retry
+button when loading fails, because a tile that cannot recover is worse than one extra
+control. At 390 px with a week of data it is 177 px tall against 665 px for the full view,
+so three of them fit where one used to be. Days without
+a charge keep a faint stub on the baseline, so the timeline stays readable. Choose
+`period` and `metric` in the config; for the full controls use `layout: full`. Each
+bar's value is available in its tooltip and accessible label. Both cards ship a **visual
+editor** (add the card, then configure it in the UI):
+title, initial period and metric in both, plus `layout` and a vehicle preset in the
+history card and `months` in the chart card, because the other field would have no
+effect there. **`show_sessions: true`** adds the session ledger to either card as a closed
+"Ladevorgänge (n)" disclosure; without it there is no list at all, so the first screen
+stays with the numbers. Its rows are only built when it is opened.
+**`show_export`** (on by default) keeps or hides the `CSV` button and its fallback line,
+for dashboards that should only show numbers; the compact tile has no export, so the
+editor drops the switch there. The editor ends with one line that points at the export,
+so nobody has to read this file to find it.
+The vehicle field is a list of the vehicles already stored in the history (a new name
+can still be typed); `months` only appears for the year and total periods, because a
+week or a month always draws days. `entities` stays YAML-only. Both accept `entities` to map the period
+sensors when discovery is ambiguous, using
+the roles `history_week`, `history_month`, `history_year`, `history_total`, and
+`entry_id` to bind the card to one config entry. With several devices the entry is
+required, so two devices' histories are never merged; with a single device it is
+resolved automatically. The chart
+card is meant for a narrow column: it keeps the KPI row and the bars, hides the
+vehicle filter, the period tabs and the session list (unless `show_sessions: true`).
+
+Everything is built for fingers: tabs, toggles, the close button and the day arrows are
+at least 44 px high (48 px for the arrows), tapping a bar opens a detail line with the
+exact values, `Enter`/`Space` do the same from the keyboard, and the arrows step day by
+day instead of asking the user to hit a 12 px column. The selected bar carries a 2 px ring
+in the text colour, drawn as an overlay above the stacked segments so nothing paints over
+it, hugging the bar and ending on the baseline. A day without a charge has no bar to ring,
+so the selection shows in two smaller ways: the tick above the number takes the text colour
+and the faint stub on the baseline steps forward. Hovering a day does the same in the
+secondary colour, so a desktop pointer already shows where it is. On a card narrower than 400 px the
+KPI strip wraps to 2×2, and the light theme draws the bars in a darker tone than the
+theme's primary colour (#0277bd, 4.8:1 on white instead of 2.63:1). The two cards reuse the same
+view, services and translations as the history inside `custom:ems-home-card`.
+
+## History services
+
+All five services can be called from **Developer tools → Actions** and return
+response data. The first four take `entry_id` to target a specific loaded config entry;
+`cleanup_exports` works on the shared export folder.
+
+| Service | Fields and result |
+|---|---|
+| `ems_home.get_history` | Optional `entry_id`, `start`, `end`, exact `vehicle`; `limit` 1–200 (default 20), `offset` ≥ 0 (default 0), `months` 6–24 (default 12) for the monthly chart, `resolution: month\|day` with `days` 1–92 (default 30) for a short window. Returns `sessions`, filtered `count`, pagination fields, unfiltered `months` plus `buckets` in the requested resolution; every bucket carries `energy_grid_kwh` and `energy_pv_kwh` where the month is still detailed. Without `entry_id`, combines loaded entries. |
+| `ems_home.delete_session` | Required `session_id` (the session's `id`) and `confirm: true`; optional `entry_id`. Permanently deletes one matching individual record and returns `deleted`. Without `entry_id`, finds the first match across loaded entries. |
+| `ems_home.update_session` | Required `session_id`; optional `vehicle` (empty clears it), `grid_price`, `pv_price`, `note` (max 200 characters) and `entry_id`. Correcting a price recalculates `cost` and `saved` from the stored energy; archived months are immutable and return `updated: false`. Returns the corrected record. |
+| `ems_home.export_history` | Required `format: csv` or `json`; optional `entry_id`, `start`, `end`. Exports matching individual sessions without pagination. Returns `path` (private file), `url` (signed link, five minutes), `expires_at`, `rows`, `skipped` and `warnings`. Without `entry_id`, combines loaded entries. |
+
+`warnings` is independent of `rows`: `archived_details_unavailable` appears whenever the
+range touches months that only exist as totals, even if other months exported fine;
+`no_sessions_in_range` means the filter matched nothing; `incomplete_records_skipped`
+means the store held records a row cannot describe (missing duration or energy). Those
+are counted in `skipped` instead of aborting the export with an error. A broken record
+is reported, not silently dropped.
+
+Date filters apply to each session's start. `start` is inclusive; an ISO end date
+includes that whole local day, while an ISO end datetime is exclusive. Datetimes
+without an offset use Home Assistant's time zone.
+
+```yaml
+action: ems_home.get_history
+data:
+  start: "2026-11-01"
+  end: "2026-11-30"
+  limit: 20
+  offset: 0
+response_variable: charging_history
+```
+
+Exports are written to `<config>/ems_home/history-YYYYMMDD-HHMMSS.csv` (or `.json`),
+**never `www`**. The file stays private; the returned `url` is a path Home Assistant
+signs for you (`authSig`), so it works without a token and dies after five minutes or
+four fetches. Expired tickets are dropped at the next hourly sweep; files that were never
+fetched are deleted after a day. The folder also has a hard budget of 20 files and 64 MiB:
+beyond that the oldest files go first, and a new export is refused while the folder is
+full, so a loop of exports fills no disk. A file younger than ten minutes is spared
+during a sweep, it may belong to a download that is still running; the refusal is what
+keeps a burst of young files inside the budget. A restart
+invalidates every outstanding link.
+
+**Cleaning up by hand, or watching the folder.** `ems_home.cleanup_exports` runs the same
+sweep on demand and answers with numbers instead of silence: `path`, `applied`,
+`keep_hours`, `removed`, `files`, `bytes`. Without `apply` it is a dry run that only counts, with `apply: true` it deletes,
+and `keep_hours` moves the age threshold (24 by default, 0 removes everything except files
+younger than ten minutes, which a download may still need). It runs while an entry is
+loaded; after the last entry unloads, the service is gone with the other history
+services. For setups whose tooling cannot see the folder, a service response is the only
+honest proof: the export directory lies outside the file sandboxes of Home Assistant AI
+tooling.
+
+**One click in the card.** The history card has a `CSV` button with a download symbol next
+to the unit switch: it exports the days the chart draws (the last 7 days, the last 30 days,
+the last twelve months, or everything for the total) and the browser starts the download
+right away. Under the chart the card keeps a fallback link for five minutes, which names
+the exported range and turns into "Link abgelaufen" when the signature expires.
+`show_export: false` hides the button and the line. This is the shortest way to a file.
+
+**One click on the device, from anywhere.** Every config entry gets a button entity
+**„Ladehistorie exportieren"** (`Ladehistorie exportieren` / *Export charging history*).
+A button entity runs on the server, so it cannot start a download in your browser: it
+writes the stored sessions as CSV and puts a notification with the download link under
+the bell icon, replacing the previous one. Tap the link within five minutes and the file
+saves. For JSON or a specific range use the service. JSON preserves full session
+records; CSV uses display units and escapes formula-like text for spreadsheet
+safety. Retrieve the file through your normal private configuration-file access.
+Exports contain vehicle names and are separate files, not automatically removed
+by history retention or by deleting an individual session.
+
+## Retention and monthly archive
+
+Under **Configure → Charging history**, `history_retention_months` defaults to
+**60 months** and accepts integers from **0 to 600**. **0 means unlimited** detail
+retention; it does not restore already archived details. Older sessions are rolled
+into monthly buckets on load and at month changes, using their local start month.
+Archiving is irreversible for the detail: timestamps, modes and flags are gone, so
+those sessions can no longer be listed, deleted or exported as detailed records. Their
+IDs are kept (one short hash per archived session) for replay protection and for the
+per-vehicle totals; they are not sessions again if you raise the retention later. Export before shortening retention if you need
+individual receipts.
+
+Monthly archives retain session counts, energy and grid energy, cost/saving,
+charging duration, minimum/maximum charge energy and per-vehicle totals. Year/total
+aggregates include the archive, so rolling details into it does not reduce lifetime
+totals. Archive buckets are not synthetic sessions in `get_history` or detailed
+CSV/JSON exports; the individual-session list can therefore contain fewer records
+than the aggregate sensor count. Increasing retention later only affects details
+that have not yet been archived.

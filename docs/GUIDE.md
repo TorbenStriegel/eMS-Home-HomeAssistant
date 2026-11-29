@@ -2,7 +2,8 @@
 
 This is the long version: what the integration does, how to set it up once, what the
 card is telling you, and which checks keep it running over the years. The
-[README](../README.md) has the short tables if that is all you need.
+[reference pages](README.md) next to this file have the tables, if that is all you
+need. The [repository README](../README.md) only covers installation.
 
 This guide is for ABL eMS Home owners who already have Home Assistant running.
 
@@ -689,6 +690,6 @@ wallbox stops the current, not the integration.
 - Services: `custom_components/ems_home/services.yaml`
 - Diagnostics: **Settings → Devices & Services → ABL eMS Home → Download diagnostics**
 - Issues: <https://github.com/TorbenStriegel/eMS-Home-HomeAssistant/issues>
+- Documentation: [this folder](README.md). The reference pages sit next to this guide.
 
-The README has the reference tables. Report documentation errors through the issue
-tracker linked above.
+Report documentation errors through the issue tracker linked above.
