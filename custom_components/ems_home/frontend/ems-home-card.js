@@ -1,6 +1,6 @@
 /** Bundled, dependency-free eMS Home energy-flow card (plain web component). */
 
-const VERSION = "1.5.0-beta.17";
+const VERSION = "1.4.0";
 
 const DEFAULTS = {
   title: "eMS Home",
@@ -300,7 +300,7 @@ const historyConfig = (raw) => {
   return next;
 };
 
-/** show_automatic, with the beta names show_auto_charge and show_auto as aliases. */
+/** show_automatic, with the older names show_auto_charge and show_auto as aliases. */
 const showAutomatic = (config = {}) => {
   for (const key of ["show_automatic", "show_auto_charge", "show_auto"]) {
     if (config[key] !== undefined) return config[key] !== false;

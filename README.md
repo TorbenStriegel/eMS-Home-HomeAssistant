@@ -218,8 +218,8 @@ Assistant started counts as absent at once.
 
 Changing a threshold in the options applies immediately, without reloading the
 integration; the switch and the sensors keep running. `0 s` as duration releases
-on the first sample. The path-1 level accepts 20 to 100. Until beta.16 path 1 and the
-export threshold were strict ("above"); a stored 98 or 99 now releases at exactly that
+on the first sample. The path-1 level accepts 20 to 100. Both path 1 and the export
+threshold count from exactly their value; a stored 98 or 99 releases at exactly that
 value.
 
 <img src="docs/auto-card.png" width="420" alt="The Automatic button above the mode bar">
@@ -239,7 +239,7 @@ only warns (`Tap again: this stops the running charge`) and a second tap within 
 few seconds does it. A state the card cannot read is shown as unknown and the
 button is disabled, never as "off".
 
-`show_automatic: false` hides the button; the beta names `show_auto_charge` and
+`show_automatic: false` hides the button. The older names `show_auto_charge` and
 `show_auto` still work and are replaced by `show_automatic` the next time the
 card is saved in the editor.
 

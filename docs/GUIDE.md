@@ -339,6 +339,10 @@ clears the order instead of sending a mode.
 
 The problem sensor turns on for the last two only. Waiting is not a problem.
 
+<img src="auto-card.png" width="420" alt="The Automatic button above the mode bar, with the rule beside it">
+
+<img src="auto-charging.png" width="420" alt="After the release: a green chip replaces the button while the car charges">
+
 ### Coming from an automation
 
 If you built the same thing with an automation and helpers, the migration is simple,
