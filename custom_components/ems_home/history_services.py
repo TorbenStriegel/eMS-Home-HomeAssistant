@@ -94,6 +94,9 @@ GET_HISTORY_SCHEMA = vol.All(
             **_RANGE_FIELDS,
             vol.Optional("vehicle"): str,
             vol.Optional("months", default=12): vol.All(int, vol.Range(min=6, max=24)),
+            # The calendar period of the KPIs: when set, `buckets` cover exactly that
+            # period and follow the vehicle filter; resolution and days are ignored.
+            vol.Optional("period"): vol.In(("week", "month", "year", "total")),
             # "day" gives short windows (a week, a month) instead of twelve months.
             vol.Optional("resolution", default="month"): vol.In(("month", "day")),
             vol.Optional("days", default=30): vol.All(int, vol.Range(min=1, max=92)),
@@ -115,6 +118,8 @@ EXPORT_HISTORY_SCHEMA = vol.All(
         {
             **_RANGE_FIELDS,
             vol.Required("format"): vol.In(("csv", "json")),
+            # The card exports what it shows, and its chart follows the vehicle filter.
+            vol.Optional("vehicle"): str,
         }
     ),
     _validate_range,
@@ -229,6 +234,80 @@ def _days(sessions, archives=(), count=30):
         lower = today - timedelta(days=offset)
         totals = summarise(sessions, lower, lower + timedelta(days=1), archive=archive)
         buckets.append({"day": lower.strftime("%Y-%m-%d"), **_bucket(lower.strftime("%Y-%m-%d"), totals)})
+    return buckets
+
+
+def _for_vehicle(sessions, archives, vehicle):
+    """The same data as the KPIs of one car: its sessions and its archived share."""
+    if vehicle is None:
+        return sessions, archives
+    chosen = [session for session in sessions if session.get("vehicle") == vehicle]
+    # Archived months keep a per-vehicle bucket with the same counters as the month.
+    narrowed = [
+        {month: bucket["by_vehicle"][vehicle]
+         for month, bucket in archive.items()
+         if vehicle in (bucket.get("by_vehicle") or {})}
+        for archive in archives
+    ]
+    return chosen, narrowed
+
+
+def _first_month(sessions, archives):
+    """The earliest local month with a recorded charge, e.g. "2026-11", or None."""
+    months = [month for archive in archives for month in archive]
+    for session in sessions:
+        started = parse_utc(session.get("started_at"))
+        if started is not None:
+            months.append(dt_util.as_local(started).strftime("%Y-%m"))
+    return min(months) if months else None
+
+
+def _calendar(sessions, archives, period, vehicle=None):
+    """Buckets that cover exactly the KPI period: the chart and the figures agree.
+
+    Week and month draw one bucket per local day, year draws January to December and
+    total every month from the first recorded charge to the current month. Buckets
+    after today are marked ``future``, the one holding today ``current``, so the card
+    never has to guess the server's calendar from the browser's clock.
+    """
+    now = dt_util.now()
+    first_overall = _first_month(sessions, archives)
+    sessions, archives = _for_vehicle(sessions, archives, vehicle)
+    archive = merge_archives(archives)
+    buckets = []
+    if period in ("week", "month"):
+        start, end = period_bounds(period, now)
+        assert start is not None and end is not None  # only "total" is unbounded
+        today = now.strftime("%Y-%m-%d")
+        lower = start
+        while lower < end:
+            # Wall-clock arithmetic: the next midnight, also across a DST change.
+            upper = (lower + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            key = lower.strftime("%Y-%m-%d")
+            totals = summarise(sessions, lower, upper, archive=archive)
+            buckets.append({"day": key, **_bucket(key, totals),
+                            "current": key == today, "future": key > today})
+            lower = upper
+        return buckets
+    current, _ = period_bounds("month", now)
+    assert current is not None
+    this_month = current.strftime("%Y-%m")
+    if period == "year":
+        lower = current.replace(month=1)
+        last = current.replace(month=12)
+    else:
+        first = first_overall if first_overall and first_overall < this_month else this_month
+        year, month = (int(part) for part in first.split("-"))
+        lower = current.replace(year=year, month=month)
+        last = current
+    while lower <= last:
+        _, upper = period_bounds("month", lower)
+        assert upper is not None
+        key = lower.strftime("%Y-%m")
+        totals = summarise(sessions, lower, upper, archive=archive)
+        buckets.append({"month": key, **_bucket(key, totals),
+                        "current": key == this_month, "future": key > this_month})
+        lower = upper
     return buckets
 
 
@@ -423,15 +502,19 @@ def async_register_history_services(hass: HomeAssistant) -> None:
         filtered = _filtered(sessions, call.data)
         limit, offset = call.data["limit"], call.data["offset"]
         months = _months(sessions, archives, call.data["months"])
+        if "period" in call.data:
+            buckets = _calendar(sessions, archives, call.data["period"], call.data.get("vehicle"))
+        elif call.data["resolution"] == "month":
+            buckets = months
+        else:
+            buckets = _days(sessions, archives, call.data["days"])
         return {
             "sessions": deepcopy(filtered[offset : offset + limit]),
             "count": len(filtered),
             "offset": offset,
             "limit": limit,
             "months": months,
-            "buckets": months
-            if call.data["resolution"] == "month"
-            else _days(sessions, archives, call.data["days"]),
+            "buckets": buckets,
         }
 
     async def delete_session(call: ServiceCall):

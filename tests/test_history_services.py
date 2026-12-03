@@ -716,6 +716,159 @@ def test_daily_bucket_window_is_validated(tmp_path, days):
     asyncio.run(run())
 
 
+def _totals(buckets):
+    return (sum(b["sessions"] for b in buckets), round(sum(b["energy_kwh"] for b in buckets), 3))
+
+
+def test_calendar_week_runs_monday_to_sunday_and_matches_the_kpis(tmp_path):
+    """NOW is Tuesday 24.11.2026: the bars and the week sensor cover the same days."""
+    async def run():
+        hass, coordinator = await setup(tmp_path, [
+            record("last-sunday", started_at="2026-11-22T10:00:00+00:00"),
+            record("monday", started_at="2026-11-23T10:00:00+00:00"),
+            record("today", started_at="2026-11-24T10:00:00+00:00"),
+        ])
+        buckets = (await call(hass, period="week"))["buckets"]
+        assert [b["day"] for b in buckets] == [f"2026-11-{d}" for d in range(23, 30)]
+        assert [b["current"] for b in buckets].index(True) == 1
+        assert [b["future"] for b in buckets] == [False, False] + [True] * 5
+        expected = services.summarise(coordinator._history.sessions, *services.period_bounds("week", NOW))
+        assert _totals(buckets) == (expected["sessions"], expected["energy_kwh"]) == (2, 16.0)
+
+    asyncio.run(run())
+
+
+def test_calendar_month_has_one_bar_per_day_of_the_month(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, [
+            record("october", started_at="2026-10-31T10:00:00+00:00"),
+            record("first", started_at="2026-11-01T10:00:00+00:00"),
+        ])
+        buckets = (await call(hass, period="month"))["buckets"]
+        assert len(buckets) == 30 and buckets[0]["day"] == "2026-11-01" and buckets[-1]["day"] == "2026-11-30"
+        assert _totals(buckets) == (1, 8.0)
+        assert buckets[23]["current"] and not any(b["future"] for b in buckets[:24])
+
+    asyncio.run(run())
+
+
+def test_calendar_month_survives_the_switch_to_summer_time(tmp_path, monkeypatch):
+    """29 March 2026 has 23 hours in Berlin; the month still has 31 midnight buckets."""
+    async def run():
+        monkeypatch.setattr(dt_util, "now", lambda: datetime(2026, 3, 30, 12, tzinfo=BERLIN))
+        hass, _ = await setup(tmp_path, [
+            record("dst-day", started_at="2026-03-29T21:30:00+00:00"),  # 23:30 local
+        ])
+        buckets = (await call(hass, period="month"))["buckets"]
+        assert len(buckets) == 31
+        assert len({b["day"] for b in buckets}) == 31
+        by_day = {b["day"]: b["sessions"] for b in buckets}
+        assert by_day["2026-03-29"] == 1 and by_day["2026-03-30"] == 0
+
+    asyncio.run(run())
+
+
+def test_calendar_year_runs_january_to_december(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, [
+            record("last-year", started_at="2025-12-31T10:00:00+00:00"),
+            record("march", started_at="2026-03-10T10:00:00+00:00"),
+        ])
+        buckets = (await call(hass, period="year"))["buckets"]
+        assert [b["month"] for b in buckets] == [f"2026-{m:02}" for m in range(1, 13)]
+        assert _totals(buckets) == (1, 8.0)
+        assert buckets[10]["current"] and buckets[11]["future"]
+
+    asyncio.run(run())
+
+
+def test_calendar_total_starts_with_the_first_charge(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, [
+            record("old", started_at="2025-06-15T10:00:00+00:00"),
+            record("new", started_at="2026-11-20T10:00:00+00:00"),
+        ])
+        buckets = (await call(hass, period="total"))["buckets"]
+        assert buckets[0]["month"] == "2025-06" and buckets[-1]["month"] == "2026-11"
+        assert len(buckets) == 18 and buckets[-1]["current"]
+        assert _totals(buckets) == (2, 16.0)
+
+    asyncio.run(run())
+
+
+def test_calendar_total_of_an_empty_history_is_the_current_month(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, [])
+        buckets = (await call(hass, period="total"))["buckets"]
+        assert [b["month"] for b in buckets] == ["2026-11"] and buckets[0]["sessions"] == 0
+
+    asyncio.run(run())
+
+
+def test_calendar_bars_follow_the_vehicle_filter(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, [
+            record("seat", started_at="2026-11-23T10:00:00+00:00", vehicle="Seat"),
+            record("benz", started_at="2026-11-24T10:00:00+00:00", vehicle="Mercedes",
+                   energy_wh=36000, grid_wh=10000),
+        ])
+        everyone = (await call(hass, period="week"))["buckets"]
+        mercedes = await call(hass, period="week", vehicle="Mercedes")
+        assert _totals(everyone) == (2, 44.0)
+        assert _totals(mercedes["buckets"]) == (1, 36.0)
+        assert mercedes["buckets"][0]["sessions"] == 0  # the Seat's Monday is gone
+        # The rolling month list stays unfiltered for automations that read it.
+        assert sum(m["sessions"] for m in mercedes["months"]) == 2
+
+    asyncio.run(run())
+
+
+def test_calendar_total_includes_archived_months_of_the_vehicle(tmp_path):
+    async def run():
+        hass, coordinator = await setup(tmp_path, [
+            record("new", started_at="2026-11-20T10:00:00+00:00", vehicle="Seat"),
+        ])
+        coordinator._history._other["archive"] = {"2021-03": {
+            "count": 2, "energy_wh": 30000, "grid_wh": 10000, "duration_s": 7200,
+            "by_vehicle": {
+                "Seat": {"count": 1, "energy_wh": 10000, "grid_wh": 4000, "duration_s": 3600},
+                "Mercedes": {"count": 1, "energy_wh": 20000, "grid_wh": 6000, "duration_s": 3600},
+            },
+        }}
+        everyone = (await call(hass, period="total"))["buckets"]
+        assert everyone[0]["month"] == "2021-03" and everyone[0]["sessions"] == 2
+        seat = (await call(hass, period="total", vehicle="Seat"))["buckets"]
+        # Same axis for every car, so switching the filter does not move the months.
+        assert seat[0]["month"] == "2021-03"
+        assert seat[0]["sessions"] == 1 and seat[0]["energy_kwh"] == 10.0
+        assert seat[0]["energy_grid_kwh"] == 4.0
+        assert _totals(seat) == (2, 18.0)
+
+    asyncio.run(run())
+
+
+def test_calendar_period_is_validated(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path)
+        with pytest.raises(vol.Invalid):
+            await call(hass, period="decade")
+
+    asyncio.run(run())
+
+
+def test_export_follows_the_vehicle_filter(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, [
+            record("seat", started_at="2026-11-23T10:00:00+00:00", vehicle="Seat"),
+            record("benz", started_at="2026-11-24T10:00:00+00:00", vehicle="Mercedes"),
+        ])
+        result = await call(hass, "export_history", format="json", vehicle="Mercedes")
+        rows = json.loads(Path(result["path"]).read_text())
+        assert [row["id"] for row in rows] == ["benz"] and result["rows"] == 1
+
+    asyncio.run(run())
+
+
 def test_month_buckets_carry_the_energy_split(tmp_path):
     async def run():
         hass, _ = await setup(tmp_path, [record("one", grid_price=0.35, pv_price=0.0)])

@@ -111,6 +111,16 @@ get_history:
       description: Exact vehicle name. Empty field omitted = all vehicles.
       selector:
         text:
+    period:
+      name: Chart period
+      description: Draws the chart buckets for exactly this calendar period, like the period sensors. week and month = one bucket per day, year = January to December, total = every month since the first charge. The buckets follow the vehicle filter; bucket size and days are then ignored.
+      selector:
+        select:
+          options:
+            - week
+            - month
+            - year
+            - total
     resolution:
       name: Chart bucket size
       description: month = calendar months for a yearly view; day = one bucket per day for a short window (a week, a month).
@@ -209,6 +219,11 @@ export_history:
       name: End date or datetime
       description: ISO date includes the entire day; ISO datetime is exclusive. Times without an offset use the Home Assistant time zone.
       example: "2026-11-30"
+      selector:
+        text:
+    vehicle:
+      name: Vehicle
+      description: Exact vehicle name. Empty field omitted = all vehicles.
       selector:
         text:
 

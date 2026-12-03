@@ -648,22 +648,49 @@ customElements.whenDefined("ems-home-card").then(async () => {
           const month = `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}`;
           return (records.length && months.find(bucket => bucket.month === month)) || {month, sessions:0, energy_kwh:0, cost:null, saved:null};
         });
-        const {resolution, days} = message.service_data;
+        // The calendar period of the KPIs, like the real service. Data, "today" and the
+        // future are fixed per period, so the checks do not depend on the weekday:
+        //   week:  data Mo–Mi (index 0–2), today Fr (4), Sa/So in the future
+        //   month: data on index 10–12, today 12, the rest of the month in the future
+        // Index data[0] has a charge without a price, data[1] a real zero saving.
+        const {period} = message.service_data;
         const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-        const dayBuckets = resolution === "day" ? Array.from({length: days}, (_, n) => {
-          const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1 - n));
-          const hasData = n >= days - 3;
-          const noPrice = n === days - 3;
-          return {day: iso(date), key: iso(date), sessions: hasData ? 1 : 0,
-            energy_kwh: hasData ? 9.474 - n * 0.1 : 0,
-            energy_grid_kwh: hasData ? 7.539 : 0, energy_pv_kwh: hasData ? 1.935 : 0,
-            // One day has a charge but no stored price: unknown, never zero.
-            cost: hasData && !noPrice ? 2.639 : null,
-            // One day carries a real zero saving: no bar, but an explicit 0 in the label.
-            saved: hasData && !noPrice ? (n === days - 2 ? 0 : 0.677) : null};
-        }) : null;
+        const ym = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
+        const share = vehicle ? 0.5 : 1;  // a filtered car draws half the energy
+        let buckets = null;
+        if (period === "week" || period === "month") {
+          const first = period === "week"
+            ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7))
+            : new Date(now.getFullYear(), now.getMonth(), 1);
+          const length = period === "week" ? 7 : new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+          const data = period === "week" ? [0, 1, 2] : [10, 11, 12];
+          const today = period === "week" ? 4 : 12;
+          buckets = Array.from({length}, (_, n) => {
+            const date = new Date(first.getFullYear(), first.getMonth(), first.getDate() + n);
+            const hasData = data.includes(n), noPrice = n === data[0];
+            return {day: iso(date), key: iso(date), sessions: hasData ? 1 : 0,
+              energy_kwh: hasData ? (9.474 - n * 0.1) * share : 0,
+              energy_grid_kwh: hasData ? 7.539 * share : 0, energy_pv_kwh: hasData ? 1.935 * share : 0,
+              // One day has a charge but no stored price: unknown, never zero.
+              cost: hasData && !noPrice ? 2.639 : null,
+              // One day carries a real zero saving: no bar, but an explicit 0 in the label.
+              saved: hasData && !noPrice ? (n === data[1] ? 0 : 0.677) : null,
+              current: n === today, future: n > today};
+          });
+        } else if (period === "year" || period === "total") {
+          const start = period === "year" ? new Date(now.getFullYear(), 0, 1)
+            : new Date(now.getFullYear(), now.getMonth() - 13, 1);
+          const length = period === "year" ? 12 : 14;
+          buckets = Array.from({length}, (_, n) => {
+            const date = new Date(start.getFullYear(), start.getMonth() + n, 1);
+            const found = (records.length && months.find(bucket => bucket.month === ym(date))) ||
+              {month: ym(date), sessions: 0, energy_kwh: 0, cost: null, saved: null};
+            return {...found, energy_kwh: found.energy_kwh * share,
+              current: ym(date) === ym(now), future: ym(date) > ym(now)};
+          });
+        }
         return {response:{sessions:selected.slice(offset,offset+limit), count:selected.length, offset, limit,
-          months:chartMonths, ...(dayBuckets ? {buckets: dayBuckets} : {})}};
+          months:chartMonths, ...(buckets ? {buckets} : {})}};
       };
       return h;
     };
@@ -737,6 +764,12 @@ customElements.whenDefined("ems-home-card").then(async () => {
     check("H no more button at end of history", q(c,"[data-more]").hidden);
     const selected = q(c,"[data-vehicle]"); selected.value = "SEAT Leon"; selected.dispatchEvent(new Event("change")); await ready(c);
     check("H filter sends vehicle and resets offset", wsCalls[wsCalls.length - 1].service_data.vehicle === "SEAT Leon" && wsCalls[wsCalls.length - 1].service_data.offset === 0);
+    check("H the bars follow the vehicle filter and the caption names the car",
+      wsCalls[wsCalls.length - 1].service_data.period === "month" &&
+      Math.abs(view.buckets[12].energy_kwh - (9.474 - 1.2) / 2) < 0.001 &&
+      qa(c,".history-column")[12].title.includes("4,1 kWh") &&
+      q(c,"figcaption").textContent.endsWith("· SEAT Leon"),
+      `${view.buckets?.[12]?.energy_kwh} | ${q(c,"figcaption").textContent}`);
     check("H vehicle filter uses scoped KPI attributes", kpi(c,"sessions") === "22" && kpi(c,"energy") === "220,0" && kpi(c,"cost") === "44,00 €");
     check("H absent per-vehicle savings stay unavailable", kpi(c,"saved") === "–" && q(c,"[data-kpi-note]").textContent.includes("nicht verfügbar"));
     q(c,"[data-more]").click(); await ready(c);
@@ -891,8 +924,12 @@ customElements.whenDefined("ems-home-card").then(async () => {
       check(`W ${tag} defaults to month`, q(widget,'[data-period="month"]').getAttribute("aria-pressed") === "true");
       check(`W ${tag} has no flow or History launch button`, !q(widget,".flow") && !q(widget,"[data-history]"));
       check(`W ${tag} cannot close its only view`, q(widget,"[data-close]").hidden);
-      check(`W ${tag} has four KPIs and one bar per day of the month window`,
-        qa(widget,".history-kpi").length === 4 && qa(widget,".history-column").length === 30);
+      check(`W ${tag} has four KPIs and one bar per day of the calendar month`,
+        qa(widget,".history-kpi").length === 4 &&
+        qa(widget,".history-column").length === new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate());
+      check(`W ${tag} asks the service for the same period as the figures`,
+        wsCalls[wsCalls.length - 1].service_data.period === "month" &&
+        !("resolution" in wsCalls[wsCalls.length - 1].service_data));
       check(`W ${tag} uses sensor KPIs`, kpi(widget,"energy") === "250,0" && kpi(widget,"cost") === "50,00 €");
       check(`W ${tag} shows no session list by default`, !q(widget,".history-list-wrap"));
       const panel = q(widget,".history-view"), periodButton = q(widget,'[data-period="year"]');
@@ -966,6 +1003,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     // The selected column draws a 2 px ring outside its track; a scrolling chart clips
     // at the padding edge, so the ring needs room or its top line disappears.
     const ringChart = weekFull.shadowRoot.querySelector(".history-chart");
+    weekFull._history.selectIndex(2);  // a day with a charge: an empty day draws no ring
     const ringColumn = ringChart?.querySelector(".history-column[data-selected]");
     const ringBar = ringColumn?.querySelector(".history-bar");
     const ringTrack = ringColumn?.querySelector(".history-track");
@@ -991,12 +1029,10 @@ customElements.whenDefined("ems-home-card").then(async () => {
     const exportCall = wsCalls[wsCalls.length - 1];
     check("D the export asks the service for a response",
       exportCall.service === "export_history" && exportCall.return_response === true);
-    const pad = n => String(n).padStart(2, "0");
-    const isoDay = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    const wantStart = new Date(); wantStart.setDate(wantStart.getDate() - 6);
-    check("D the export asks for the seven days the chart draws",
-      exportCall.service_data.start === isoDay(wantStart) &&
-      exportCall.service_data.end === isoDay(new Date()),
+    const weekAttrs = weekFull._history.source.week.attributes;
+    check("D the export asks for the period the chart and the figures show",
+      exportCall.service_data.start === weekAttrs.period_start &&
+      exportCall.service_data.end === weekAttrs.period_end,
       `${exportCall.service_data.start}..${exportCall.service_data.end}`);
     check("D the export button is a full touch target with a label",
       Boolean(exportButton) && exportButton.getBoundingClientRect().height >= 44 &&
@@ -1031,9 +1067,9 @@ customElements.whenDefined("ems-home-card").then(async () => {
       weekFull._history.exportToken > tokenBefore);
 
 
-    const idle = [...weekFull.shadowRoot.querySelectorAll(".history-column[data-idle]")];
+    const idle = [...weekFull.shadowRoot.querySelectorAll(".history-column[data-idle]:not([data-future])")];
     check("D an idle day is marked in the full view too", idle.length > 0 &&
-      idle.length + [...weekFull.shadowRoot.querySelectorAll(".history-column:not([data-idle])")].length ===
+      weekFull.shadowRoot.querySelectorAll(".history-column[data-idle]").length + [...weekFull.shadowRoot.querySelectorAll(".history-column:not([data-idle])")].length ===
         weekFull.shadowRoot.querySelectorAll(".history-column").length);
 
     // An empty day has no bar to ring: the tick and the stub have to carry the selection.
@@ -1048,6 +1084,15 @@ customElements.whenDefined("ems-home-card").then(async () => {
     check("D an empty day draws no ring",
       getComputedStyle(idle[0].querySelector(".history-bar"), "::after").content === "none");
     weekFull._history.selectIndex(null);
+    const future = [...weekFull.shadowRoot.querySelectorAll(".history-column[data-future]")];
+    check("D days after today are marked and draw no idle stub",
+      future.length === 2 && future.every(column =>
+        getComputedStyle(column.querySelector(".history-track"), "::before").content === "none"));
+    check("D today is the marked day",
+      weekFull.shadowRoot.querySelector(".history-column[data-current]")?.dataset.index === "4");
+    check("D a week is labelled by weekday",
+      [...weekFull.shadowRoot.querySelectorAll(".history-column > span")].every(span => /^\D+$/.test(span.textContent.trim())),
+      [...weekFull.shadowRoot.querySelectorAll(".history-column > span")].map(span => span.textContent).join(","));
 
     const energyTile = await standalone("ems-home-history-card", {period:"week", layout:"compact", metric:"energy"});
     widgets.push(energyTile);
@@ -1089,11 +1134,11 @@ customElements.whenDefined("ems-home-card").then(async () => {
       metricCard._history.metric === "cost");
     check("W a charge without a stored price stays unknown, never zero",
       (() => {
-        const column = qa(metricCard,".history-column").at(-3);
+        const column = qa(metricCard,".history-column")[10];
         return !column.querySelector(".history-paid") && !column.querySelector(".history-avoided") &&
           column.getAttribute("aria-label").includes("Kosten: unbekannt");
       })());
-    const lastMoneyColumn = qa(metricCard,".history-column").at(-1);
+    const lastMoneyColumn = qa(metricCard,".history-column")[12];
     check("W money segments stack inside their own bar",
       (() => {
         const stack = lastMoneyColumn.querySelector(".history-stack");
@@ -1123,7 +1168,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
       q(metricCard,'[data-metric="energy"]').getAttribute("aria-pressed") === "false");
     check("W a real zero saving keeps no visible segment but reports 0,00",
       (() => {
-        const column = qa(metricCard,".history-column").at(-2);
+        const column = qa(metricCard,".history-column")[11];
         const avoided = column.querySelector(".history-avoided");
         return (!avoided || avoided.getBoundingClientRect().height < 1) &&
           column.getAttribute("aria-label").includes("0,00") &&
@@ -1134,13 +1179,13 @@ customElements.whenDefined("ems-home-card").then(async () => {
     // --- Mobile und Touch ---
     // Read the money view here: the checks above ended in the energy mode.
     q(metricCard,'[data-metric="cost"]').click(); await ready(metricCard);
-    const moneyColumn = qa(metricCard,".history-column").at(-1);
+    const moneyColumn = qa(metricCard,".history-column")[12];
     const selection = q(metricCard,"[data-selection]");
-    check("M the newest bucket starts selected with exact values",
-      moneyColumn.hasAttribute("data-selected") &&
+    check("M today starts selected with exact values, not the end of the month",
+      moneyColumn.hasAttribute("data-selected") && moneyColumn.hasAttribute("data-current") &&
       selection.textContent.includes("Kosten") && selection.textContent.includes("Ersparnis"),
       JSON.stringify(selection.textContent.slice(0, 80)));
-    const neighbour = qa(metricCard,".history-column").at(-2);
+    const neighbour = qa(metricCard,".history-column")[11];
     neighbour.click();
     check("M a tap selects a bucket and fills the detail line",
       neighbour.hasAttribute("data-selected") && !moneyColumn.hasAttribute("data-selected") &&
@@ -1254,26 +1299,29 @@ customElements.whenDefined("ems-home-card").then(async () => {
     chartEditor.setConfig({}); document.body.appendChild(chartEditor); chartEditor.hass = historyHass();
     check("E chart editor offers no layout",
       !chartEditor.shadowRoot.querySelector("ha-form").schema.some(f => f.name === "layout"));
-    chartEditor.setConfig({period: "year"});
-    check("E months appears for the yearly view", chartEditor.shadowRoot.querySelector("ha-form").schema.some(f => f.name === "months"));
-    chartEditor.setConfig({period: "month"});
-    check("E months disappears for the daily view", !chartEditor.shadowRoot.querySelector("ha-form").schema.some(f => f.name === "months"));
+    for (const period of ["week", "month", "year", "total"]) {
+      chartEditor.setConfig({period});
+      check(`E months is no longer offered (${period})`, !chartEditor.shadowRoot.querySelector("ha-form").schema.some(f => f.name === "months"));
+    }
     const weekCard = await standalone("ems-home-history-chart", {period:"week"}); widgets.push(weekCard);
-    check("W a week asks for seven daily buckets",
-      wsCalls[wsCalls.length - 1].service_data.resolution === "day" &&
-      wsCalls[wsCalls.length - 1].service_data.days === 7 &&
+    check("W a week asks for the calendar week, Monday to Sunday",
+      wsCalls[wsCalls.length - 1].service_data.period === "week" &&
       qa(weekCard,".history-column").length === 7);
-    check("W the week caption names the day window", q(weekCard,"figcaption").textContent.includes("letzte 7 Tage"));
+    check("W the week caption names the dates of the week",
+      /Energie je Tag · \d+\.\d+\.–\d+\.\d+\./.test(q(weekCard,"figcaption").textContent),
+      q(weekCard,"figcaption").textContent);
+    check("W the figures carry no bars-versus-figures warning any more",
+      !q(weekCard,"[data-kpi-note]").textContent.includes("Balken"));
     check("W day bucket labels never say undefined",
       qa(weekCard,".history-column").every(column => !column.getAttribute("aria-label").includes("undefined") &&
         !column.title.includes("undefined")));
     q(weekCard,'[data-metric="cost"]').click(); await ready(weekCard);
     check("W idle days are a real zero, not unknown",
-      qa(weekCard,".history-column").at(0).getAttribute("aria-label").includes("Kosten: 0,00") &&
-      !qa(weekCard,".history-column").at(0).getAttribute("aria-label").includes("unbekannt"));
+      qa(weekCard,".history-column")[3].getAttribute("aria-label").includes("Kosten: 0,00") &&
+      !qa(weekCard,".history-column")[3].getAttribute("aria-label").includes("unbekannt"));
     check("W a lone paid bar fills the whole column width",
       (() => {
-        const column = qa(weekCard,".history-column").at(-2);
+        const column = qa(weekCard,".history-column")[1];
         const stack = column.querySelector(".history-stack");
         const paid = column.querySelector(".history-paid");
         return Boolean(stack) && Boolean(paid) &&
@@ -1306,22 +1354,26 @@ customElements.whenDefined("ems-home-card").then(async () => {
     q(selectedWidget,"[data-delete]").click(); q(selectedWidget,"[data-confirm]").click();
     await waitFor(() => !selectedWidget._history.deleting && !selectedWidget._history.loading);
     check("W standalone deletion uses shared service and refreshes", wsCalls[wsCalls.length - 2].service === "delete_session" && wsCalls[wsCalls.length - 2].service_data.session_id === "widget-charge" && !q(selectedWidget,".history-list details"));
-    for (const count of [6,24]) {
-      const chart = await standalone("ems-home-history-chart", {period:"year", months:count}); widgets.push(chart);
-      check(`W months ${count} requests matching backend buckets`, wsCalls[wsCalls.length - 1].service_data.months === count);
-      check(`W months ${count} renders exact bar count`, qa(chart,".history-column").length === count);
-      check(`W months ${count} caption matches window`, q(chart,"figcaption").textContent.includes(`${count} Monate`));
-      check(`W months ${count} has no list or vehicle filter`, !q(chart,".history-list") && !q(chart,"[data-more]") && !q(chart,"[data-vehicle]"));
+    for (const [period, count] of [["year", 12], ["total", 14]]) {
+      // An old `months` key still loads, it just has nothing left to shape.
+      const chart = await standalone("ems-home-history-chart", {period, months: 6}); widgets.push(chart);
+      check(`W ${period} requests matching backend buckets`,
+        wsCalls[wsCalls.length - 1].service_data.period === period && !("months" in wsCalls[wsCalls.length - 1].service_data));
+      check(`W ${period} renders exact bar count`, qa(chart,".history-column").length === count);
+      check(`W ${period} caption matches window`,
+        q(chart,"figcaption").textContent.includes(period === "year" ? String(now.getFullYear()) : "seit "),
+        q(chart,"figcaption").textContent);
+      check(`W ${period} has no list or vehicle filter`, !q(chart,".history-list") && !q(chart,"[data-more]") && !q(chart,"[data-vehicle]"));
       chart.style.width = "240px";
       const tiles = qa(chart,".history-kpi");
       // A 240 px card is narrower than any phone: the KPI strip wraps to two columns
       // there instead of squeezing four unreadable ones.
-      check(`W months ${count} wraps the KPI strip on a very narrow card`,
+      check(`W ${period} wraps the KPI strip on a very narrow card`,
         tiles.length === 4 && tiles[2].offsetTop > tiles[0].offsetTop);
-      check(`W months ${count} fits a narrow grid without horizontal overflow`,
+      check(`W ${period} fits a narrow grid without horizontal overflow`,
         chart.scrollWidth <= 240 && q(chart,"ha-card").scrollWidth <= 240,
         `host=${chart.scrollWidth} card=${q(chart,"ha-card").scrollWidth} kpis=${q(chart,".history-kpis").scrollWidth} chart=${q(chart,".history-chart").scrollWidth} caption=${q(chart,"figcaption").scrollWidth}`);
-      check(`W months ${count} reports a card size from its height`,
+      check(`W ${period} reports a card size from its height`,
         chart.getCardSize() === Math.ceil(chart.getBoundingClientRect().height / 50) && chart.getCardSize() >= 3,
         `height=${chart.getBoundingClientRect().height}, size=${chart.getCardSize()}`);
     }
@@ -1370,8 +1422,8 @@ customElements.whenDefined("ems-home-card").then(async () => {
     const tunedView = await openHistory(tuned);
     check("HC history.period opens the window on that period",
       tunedView.period === "week" && q(tuned, '[data-period="week"]')?.getAttribute("aria-pressed") === "true");
-    check("HC history.period reaches the service (days of a week)",
-      wsCalls.slice(before).some(call => call.service_data?.resolution === "day" && call.service_data?.days === 7),
+    check("HC history.period reaches the service (the calendar week)",
+      wsCalls.slice(before).some(call => call.service_data?.period === "week"),
       JSON.stringify(wsCalls.slice(before).map(call => call.service_data)));
     check("HC history.metric starts on cost",
       tunedView.metric === "cost" && q(tuned, '[data-metric="cost"]')?.getAttribute("aria-pressed") === "true");

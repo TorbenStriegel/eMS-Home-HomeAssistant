@@ -36,6 +36,8 @@ class HistoryCard extends HTMLElement {
     const next = {period: "month", layout: "full", months: 12, metric: "energy", ...config};
     if (!PERIODS.includes(next.period)) throw new Error("period: week | month | year | total");
     if (!this.chartOnly && !["full", "compact"].includes(next.layout)) throw new Error("layout: full | compact");
+    // Since 1.4.1 the bars follow the calendar period of the figures, so `months` has
+    // nothing left to shape. It stays accepted, so an existing dashboard keeps loading.
     if (this.chartOnly && (!Number.isInteger(next.months) || next.months < 6 || next.months > 24)) {
       throw new Error("months: integer 6–24");
     }
@@ -89,7 +91,6 @@ class HistoryCard extends HTMLElement {
       chartOnly: this.chartOnly,
       period: this._config.period,
       vehicle: this.chartOnly ? "" : this._config.vehicle,
-      months: this.chartOnly ? this._config.months : 12,
       metric: this._config.metric,
       title: this._config.title,
       // A chart widget shows the numbers, not the ledger. The full history card keeps
@@ -192,14 +193,7 @@ class HistoryCardEditor extends HTMLElement {
       {name: "metric", selector: {select: {mode: "dropdown", options: [
         {value: "energy", label: this._text("energy")}, {value: "cost", label: this._text("cost")}]}}},
     ];
-    if (this.chartOnly) {
-      // `months` only shapes the monthly chart, so it stays hidden while the card
-      // starts on a week or a month (those draw days).
-      const period = this._config.period;
-      if (period === "year" || period === "total") {
-        fields.splice(2, 0, {name: "months", type: "integer", selector: {number: {min: 6, max: 24, step: 1, mode: "box"}}});
-      }
-    } else {
+    if (!this.chartOnly) {
       fields.splice(2, 0, {name: "layout", selector: {select: {mode: "dropdown", options: [
         {value: "full", label: this._text("full")}, {value: "compact", label: this._text("compact")}]}}});
     }
@@ -228,12 +222,10 @@ class HistoryCardEditor extends HTMLElement {
   _help(key) {
     const lang = (this._hass?.locale?.language || this._hass?.language || "en").slice(0, 2);
     const text = {
-      de: {months: "Wirkt nur im Zeitraum Jahr oder Gesamt; Woche und Monat zeigen Tage.",
-           vehicle: "Wirkt auf Liste und Kennzahlen, nicht auf die Monatsbalken.",
+      de: {vehicle: "Wirkt auf Liste, Kennzahlen und Balken.",
            show_sessions: "Standard aus. Zeigt unter dem Diagramm die einzelnen Ladevorgänge.",
            show_export: "Standard an. Das Download-Symbol über dem Diagramm und der Ersatzlink."},
-      en: {months: "Only affects the year and total periods; week and month draw days.",
-           vehicle: "Affects the list and the KPIs, not the month bars.",
+      en: {vehicle: "Affects the list, the figures and the bars.",
            show_sessions: "Off by default. Shows the individual charging sessions below the chart.",
            show_export: "On by default. The download symbol above the chart and its fallback link."},
     };
@@ -298,7 +290,7 @@ class HistoryChartEditor extends HistoryCardEditor {
 class HistoryChart extends HistoryCard {
   get chartOnly() { return true; }
   static getConfigElement() { return document.createElement("ems-home-history-chart-editor"); }
-  static getStubConfig() { return {period: "month", months: 12, metric: "energy"}; }
+  static getStubConfig() { return {period: "month", metric: "energy"}; }
 }
 
 for (const [tag, element] of [

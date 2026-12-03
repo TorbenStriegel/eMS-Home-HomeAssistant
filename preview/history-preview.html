@@ -70,17 +70,56 @@ const dayBuckets = (days) => Array.from({length: days}, (_, n) => {
     energy_grid_kwh: hasData ? 1.8 : 0, energy_pv_kwh: hasData ? 0.6 : 0,
     cost: hasData ? 0.85 : null, saved: hasData ? (n === days - 2 ? 0 : 0.21) : null};
 });
+// The service answers `period` with the calendar period of the figures: a week Monday
+// to Sunday, a month day by day, a year January to December, the total since the first
+// charge. Days after today are flagged `future`, today `current`, like the real service.
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const ym = d => ymd(d).slice(0, 7);
+const calendarBuckets = (period) => {
+  const today = new Date(); today.setHours(12, 0, 0, 0);
+  if (period === "week" || period === "month") {
+    const first = period === "week"
+      ? new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7), 12)
+      : new Date(today.getFullYear(), today.getMonth(), 1, 12);
+    const length = period === "week" ? 7 : new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+    return Array.from({length}, (_, n) => {
+      const date = new Date(first.getFullYear(), first.getMonth(), first.getDate() + n, 12);
+      const key = ymd(date), past = key <= ymd(today);
+      // A charge on most past days, with a gap now and then: real weeks have quiet days.
+      const hasData = past && (date.getDate() % 4 !== 2);
+      return {day: key, key, sessions: hasData ? 1 : 0,
+        energy_kwh: hasData ? 6.2 + (date.getDate() % 5) * 2.1 : 0,
+        energy_grid_kwh: hasData ? 3.1 + (date.getDate() % 3) : 0,
+        energy_pv_kwh: hasData ? 3.1 + (date.getDate() % 5) * 2.1 - (date.getDate() % 3) : 0,
+        cost: hasData ? 1.2 + (date.getDate() % 4) * 0.35 : null,
+        saved: hasData ? 0.4 + (date.getDate() % 3) * 0.2 : null,
+        current: key === ymd(today), future: key > ymd(today)};
+    });
+  }
+  const start = period === "year" ? new Date(today.getFullYear(), 0, 1, 12)
+    : new Date(today.getFullYear(), today.getMonth() - 13, 1, 12);
+  const length = period === "year" ? 12 : 14;
+  return Array.from({length}, (_, n) => {
+    const date = new Date(start.getFullYear(), start.getMonth() + n, 1, 12);
+    const key = ym(date), future = key > ym(today), i = (date.getMonth() + 12) % 12;
+    return {month: key, key, sessions: future ? 0 : Math.max(1, Math.round(energy[i] / 9)),
+      energy_kwh: future ? 0 : energy[i], cost: future ? null : costs[i], saved: future ? null : savings[i],
+      current: key === ym(today), future};
+  });
+};
 const dark = !location.search.includes("light");
 const hass = { themes: {darkMode: dark},language: "de", locale: {language: "de-DE"}, states: {}, entities: {},
   callWS: async message => {
     const data = message.service_data || {};
-    const buckets = data.resolution === "day" ? dayBuckets(data.days || 30) : months;
+    const buckets = data.period ? calendarBuckets(data.period)
+      : data.resolution === "day" ? dayBuckets(data.days || 30) : months;
     return {response: {sessions, count: 1, offset: 0, limit: 20, months, buckets}};
   }};
 const now = new Date();
 const iso = date => date.toISOString();
+const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
 const bounds = {
-  week: [iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)), iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))],
+  week: [iso(monday), iso(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 7))],
   month: [iso(new Date(now.getFullYear(), now.getMonth(), 1)), iso(new Date(now.getFullYear(), now.getMonth() + 1, 1))],
   year: [iso(new Date(now.getFullYear(), 0, 1)), iso(new Date(now.getFullYear() + 1, 0, 1))],
 };

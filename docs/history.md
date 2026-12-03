@@ -71,9 +71,10 @@ a misleading zero. Existing session sensors and their attributes are unchanged.
 Use **History** (**Verlauf** in German) in the bundled `custom:ems-home-card`.
 The history module loads only when opened. Week/month/year/total tabs show session
 count, energy/average, cost and saving; an optional vehicle filter narrows the
-selection. Week and month draw one bar per day (7 and 30), year and total one bar
-per month for the last twelve months, across all vehicles and independently of
-the list filter. The newest-first session list loads in pages
+selection. The bars below always show the same period and the same car as the figures:
+the week Monday to Sunday and the month day by day, the year January to December, the
+total every month since the first charge. Days after today stay empty. The
+newest-first session list loads in pages
 of 20 with **Load more**. Expand a row for start/end, duration, grid/PV energy,
 stored tariffs, mode, end reason and estimated/gap/restart indicators.
 Deleting a session requires confirmation and updates the period totals; it does
@@ -108,21 +109,25 @@ show_export: true                    # download symbol, default true
 ```
 
 ```yaml
-type: custom:ems-home-history-chart  # KPIs and the month bars only
+type: custom:ems-home-history-chart  # KPIs and the bars only
 period: month
-months: 12                           # 6–24 bars, default 12
 metric: energy                       # energy = kWh, cost = paid and avoided money
 title: Ladeauswertung                # optional
 show_export: true                    # download symbol, default true
 ```
 
-The chart follows the selected period: **week and month draw one bar per day**
-(7 or 30 days), **year and total draw one bar per month**. These are rolling windows
-(the last 7 days, the last 30 days, the last twelve months), while the KPI figures come
-from the period sensor and therefore describe the calendar week, month or year. The
-export follows the chart, not the figures. The `months` option only
-applies to the monthly view. The chart switches between **energy** and **money** with
-the `kWh` / `€` control, and `metric` sets the starting view.
+The chart covers the same calendar period as the figures above it. **Week and month
+draw one bar per day** (Monday to Sunday, the 1st to the last day of the month), **year
+and total one bar per month** (January to December, every month since the first charge).
+Today is preselected and stays in view; days or months after today have no stub, because
+nothing could have happened there yet. With a vehicle filter the bars show only that
+car, like the figures. The CSV export covers the same period and car. The chart switches
+between **energy** and **money** with the `kWh` / `€` control, and `metric` sets the
+starting view.
+
+Before 1.4.1 the bars rolled (the last 7 or 30 days, the last twelve months) and ignored
+the vehicle filter, so the figures and the bars could disagree. The `months` option of
+the chart card shaped that rolling window; it still loads but has no effect now.
 
 In money mode every period gets **one bar with two segments**: the amount actually
 **paid** sits at the bottom (solid), the **saved** amount above it (hatched). A note
@@ -145,8 +150,7 @@ a charge keep a faint stub on the baseline, so the timeline stays readable. Choo
 bar's value is available in its tooltip and accessible label. Both cards ship a **visual
 editor** (add the card, then configure it in the UI):
 title, initial period and metric in both, plus `layout` and a vehicle preset in the
-history card and `months` in the chart card, because the other field would have no
-effect there. **`show_sessions: true`** adds the session ledger to either card as a closed
+history card, because the chart card has no vehicle filter. **`show_sessions: true`** adds the session ledger to either card as a closed
 "Ladevorgänge (n)" disclosure; without it there is no list at all, so the first screen
 stays with the numbers. Its rows are only built when it is opened.
 **`show_export`** (on by default) keeps or hides the `CSV` button and its fallback line,
@@ -154,8 +158,7 @@ for dashboards that should only show numbers; the compact tile has no export, so
 editor drops the switch there. The editor ends with one line that points at the export,
 so nobody has to read this file to find it.
 The vehicle field is a list of the vehicles already stored in the history (a new name
-can still be typed); `months` only appears for the year and total periods, because a
-week or a month always draws days. `entities` stays YAML-only. Both accept `entities` to map the period
+can still be typed). `entities` stays YAML-only. Both accept `entities` to map the period
 sensors when discovery is ambiguous, using
 the roles `history_week`, `history_month`, `history_year`, `history_total`, and
 `entry_id` to bind the card to one config entry. With several devices the entry is
@@ -185,7 +188,7 @@ response data. The first four take `entry_id` to target a specific loaded config
 
 | Service | Fields and result |
 |---|---|
-| `ems_home.get_history` | Optional `entry_id`, `start`, `end`, exact `vehicle`; `limit` 1–200 (default 20), `offset` ≥ 0 (default 0), `months` 6–24 (default 12) for the monthly chart, `resolution: month\|day` with `days` 1–92 (default 30) for a short window. Returns `sessions`, filtered `count`, pagination fields, unfiltered `months` plus `buckets` in the requested resolution; every bucket carries `energy_grid_kwh` and `energy_pv_kwh` where the month is still detailed. Without `entry_id`, combines loaded entries. |
+| `ems_home.get_history` | Optional `entry_id`, `start`, `end`, exact `vehicle`; `limit` 1–200 (default 20), `offset` ≥ 0 (default 0); `period: week\|month\|year\|total` for chart buckets that cover exactly that calendar period and follow `vehicle` (what the card uses; each bucket also carries `current` and `future`); without `period`, `months` 6–24 (default 12) for the monthly chart and `resolution: month\|day` with `days` 1–92 (default 30) for a rolling window. Returns `sessions`, filtered `count`, pagination fields, unfiltered `months` plus `buckets`; every bucket carries `energy_grid_kwh` and `energy_pv_kwh` where the month is still detailed. Without `entry_id`, combines loaded entries. |
 | `ems_home.delete_session` | Required `session_id` (the session's `id`) and `confirm: true`; optional `entry_id`. Permanently deletes one matching individual record and returns `deleted`. Without `entry_id`, finds the first match across loaded entries. |
 | `ems_home.update_session` | Required `session_id`; optional `vehicle` (empty clears it), `grid_price`, `pv_price`, `note` (max 200 characters) and `entry_id`. Correcting a price recalculates `cost` and `saved` from the stored energy; archived months are immutable and return `updated: false`. Returns the corrected record. |
 | `ems_home.export_history` | Required `format: csv` or `json`; optional `entry_id`, `start`, `end`. Exports matching individual sessions without pagination. Returns `path` (private file), `url` (signed link, five minutes), `expires_at`, `rows`, `skipped` and `warnings`. Without `entry_id`, combines loaded entries. |
@@ -233,9 +236,9 @@ honest proof: the export directory lies outside the file sandboxes of Home Assis
 tooling.
 
 **One click in the card.** The history card has a `CSV` button with a download symbol next
-to the unit switch: it exports the days the chart draws (the last 7 days, the last 30 days,
-the last twelve months, or everything for the total) and the browser starts the download
-right away. Under the chart the card keeps a fallback link for five minutes, which names
+to the unit switch: it exports the period the chart and the figures show (this week,
+this month, this year, or everything for the total), only the filtered car if a filter is
+set, and the browser starts the download right away. Under the chart the card keeps a fallback link for five minutes, which names
 the exported range and turns into "Link abgelaufen" when the signature expires.
 `show_export: false` hides the button and the line. This is the shortest way to a file.
 

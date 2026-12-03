@@ -4,11 +4,11 @@ export const STRINGS = {
     history: "Verlauf", analysis: "Ladeauswertung", cost: "Kosten", saved: "gespart",
     grid: "Netz", pv: "PV", mode: "Modus",
     modes: {lock: "Gesperrt", grid: "Netz", pv: "PV", hybrid: "Hybrid"},
-    chart_months: "Energie je Monat · letzte {months} Monate",
-    all_vehicles: "alle Fahrzeuge",
-    chart_cost: "Kosten und Ersparnis je Monat · letzte {months} Monate",
-    chart_days: "Energie je Tag · letzte {days} Tage",
-    chart_cost_days: "Kosten und Ersparnis je Tag · letzte {days} Tage",
+    chart_months: "Energie je Monat · {range}",
+    chart_cost: "Kosten und Ersparnis je Monat · {range}",
+    chart_days: "Energie je Tag · {range}",
+    chart_cost_days: "Kosten und Ersparnis je Tag · {range}",
+    since: "seit {month}",
     paid: "Kosten", avoided: "Ersparnis", unknown: "unbekannt",
     no_sessions: "keine Ladevorgänge",
     stack_note: "Der Balken zeigt Kosten und Ersparnis zusammen.",
@@ -34,13 +34,11 @@ export const STRINGS = {
     export_failed: "Export fehlgeschlagen:",
     editor_export_hint: "Export: das Download-Symbol über dem Diagramm speichert den angezeigten Zeitraum als CSV.",
     history_description: "Ladehistorie mit Filtern, Details und Löschen.",
-    chart_description: "Kennzahlen und monatliche Ladeenergie ohne Verlaufsliste.",
+    chart_description: "Kennzahlen und Ladeenergie des Zeitraums ohne Verlaufsliste.",
     week: "Woche", month: "Monat", year: "Jahr", total: "Gesamt", close: "Schließen",
     sessions: "Vorgänge", average: "Ø {value} kWh je Vorgang", vehicle: "Fahrzeug", all: "Alle",
-    kpi_period_days: "Kennzahlen: {period} · Balken: letzte {days} Tage",
-    kpi_period_months: "Kennzahlen: {period} · Balken: letzte 12 Monate",
     kpi_energy: "Energie (kWh)", kpi_cost: "Kosten (€)", kpi_saved: "Ersparnis (€)",
-    chart: "kWh / Monat · letzte 12 Monate · alle Fahrzeuge", empty: "Noch keine abgeschlossenen Ladevorgänge in dieser Auswahl.",
+    empty: "Noch keine abgeschlossenen Ladevorgänge in dieser Auswahl.",
     loading: "Lade Verlauf …", error: "Verlauf konnte nicht geladen werden.", retry: "Erneut versuchen",
     load_error: "Der Historienspeicher konnte nicht geladen werden. Die Datei bleibt unverändert.",
     more: "Weitere laden", start: "Start", end: "Ende", prices: "Preise", reason: "Endegrund",
@@ -58,11 +56,11 @@ export const STRINGS = {
     history: "History", analysis: "Charging summary", cost: "Cost", saved: "saved",
     grid: "Grid", pv: "PV", mode: "Mode",
     modes: {lock: "Locked", grid: "Grid", pv: "PV", hybrid: "Hybrid"},
-    chart_months: "Energy per month · last {months} months",
-    all_vehicles: "all vehicles",
-    chart_cost: "Cost and savings per month · last {months} months",
-    chart_days: "Energy per day · last {days} days",
-    chart_cost_days: "Cost and savings per day · last {days} days",
+    chart_months: "Energy per month · {range}",
+    chart_cost: "Cost and savings per month · {range}",
+    chart_days: "Energy per day · {range}",
+    chart_cost_days: "Cost and savings per day · {range}",
+    since: "since {month}",
     paid: "Cost", avoided: "Savings", unknown: "unknown",
     no_sessions: "no charging sessions",
     stack_note: "The bar shows cost and savings together.",
@@ -88,13 +86,11 @@ export const STRINGS = {
     export_failed: "Export failed:",
     editor_export_hint: "Export: the download symbol above the chart saves the visible range as CSV.",
     history_description: "Charging history with filters, details and deletion.",
-    chart_description: "Key figures and monthly charging energy without a session list.",
+    chart_description: "Key figures and charging energy of the period without a session list.",
     week: "Week", month: "Month", year: "Year", total: "Total", close: "Close",
     sessions: "Sessions", average: "Ø {value} kWh per session", vehicle: "Vehicle", all: "All",
-    kpi_period_days: "Figures: {period} · bars: last {days} days",
-    kpi_period_months: "Figures: {period} · bars: last 12 months",
     kpi_energy: "Energy (kWh)", kpi_cost: "Cost (€)", kpi_saved: "Savings (€)",
-    chart: "kWh / month · last 12 months · all vehicles", empty: "No completed charging sessions in this selection yet.",
+    empty: "No completed charging sessions in this selection yet.",
     loading: "Loading history …", error: "Could not load history.", retry: "Try again",
     load_error: "The history store could not be loaded. The file is left unchanged.",
     more: "Load more", start: "Start", end: "End", prices: "Prices", reason: "End reason",
@@ -237,6 +233,10 @@ const STYLES = `
   .history-view.history-compact .history-chart { padding-bottom: 0; overflow-x: hidden; }
   .history-view .history-track { height: 130px; display: flex; align-items: flex-end; border-bottom: 1px solid var(--divider-color); border-radius: 4px 4px 0 0; overflow: hidden; }
   .history-view .history-column[data-current] span { color: var(--primary-text-color); font-weight: 600; }
+  /* Days after today have not happened: no stub (that would read "no charge"),
+     a quieter label, so the week and the month still show their full length. */
+  .history-view .history-column[data-future] .history-track::before { content: none; }
+  .history-view .history-column[data-future] > span { opacity: .45; }
   .history-view .history-bar { width: 100%; display: flex; flex-direction: column-reverse; }
   .history-view .history-grid { background: var(--history-bar); }
   .history-view .history-pv { background: var(--success-color, var(--accent-color)); }
@@ -588,14 +588,10 @@ export class HistoryView {
       ? this.t("average").replace("{value}", this.fmt(average, 1)) : "";
     const partial_note = this.vehicle ? this.t("vehicle_saved") :
       numeric(attrs.priced_sessions) && attrs.priced_sessions < attrs.sessions ? this.t("partial") : "";
-    // The KPIs come from the period sensor (a calendar window), the bars roll: say so,
-    // or the two numbers look like a contradiction.
-    const daily = this.resolution === "day";
-    const period_note = this.t(daily ? "kpi_period_days" : "kpi_period_months")
-      .replace("{period}", this.t(this.period))
-      .replace("{days}", String(this.windowDays || 7));
+    // The bars cover the same calendar period and the same vehicle as these figures,
+    // so the note only carries what the numbers themselves cannot say.
     const note = this.panel.querySelector("[data-kpi-note]");
-    if (note) note.textContent = [period_note, average_note, partial_note].filter(Boolean).join(" · ");
+    if (note) note.textContent = [average_note, partial_note].filter(Boolean).join(" · ");
     this.panel.querySelector("h2").textContent = this.options.title ?? this.t(this.options.chartOnly ? "analysis" : "history");
     this.panel.querySelector("[data-close]")?.setAttribute("aria-label", this.t("close"));
     if (this.compact) {
@@ -629,46 +625,24 @@ export class HistoryView {
     if (refresh && changed && !this.deleting) this.load();
   }
 
-  todayInHomeAssistant() {
-    // The service buckets days in the Home Assistant time zone, not in the browser's.
-    const zone = this.card._hass?.config?.time_zone;
-    try {
-      return new Intl.DateTimeFormat("en-CA", {
-        timeZone: zone || undefined, year: "numeric", month: "2-digit", day: "2-digit",
-      }).format(new Date());
-    } catch (error) {
-      return new Intl.DateTimeFormat("en-CA", {year: "numeric", month: "2-digit", day: "2-digit"})
-        .format(new Date());
-    }
-  }
-
   exportRange() {
-    // The chart draws a rolling window (the service buckets the last 7 days, 30 days or
-    // N months), so the file must use the same window. Dates, not instants: the server
-    // resolves them in its own time zone, which keeps midnight and DST out of the browser.
-    const today = this.todayInHomeAssistant();  // YYYY-MM-DD
-    const base = new Date(`${today}T12:00:00Z`);  // noon, far from any transition
-    const shift = days => {
-      const date = new Date(base);
-      date.setUTCDate(date.getUTCDate() + days);
-      return date.toISOString().slice(0, 10);
-    };
-    if (this.period === "week") return {start: shift(-6), end: shift(0)};
-    if (this.period === "month") return {start: shift(-29), end: shift(0)};
+    // The file covers what the chart and the figures show: the calendar period of the
+    // period sensor, whose bounds the server computed in its own time zone.
     if (this.period === "total") return null;  // everything the store still holds
-    const count = Number(this.options.months) || 12;
-    const [year, month] = today.split("-").map(Number);
-    const first = new Date(Date.UTC(year, month - 1 - (count - 1), 1));
-    return {start: first.toISOString().slice(0, 10), end: shift(0)};
+    const attrs = this.source?.[this.period]?.attributes || {};
+    if (!attrs.period_start || !attrs.period_end) return null;
+    return {start: attrs.period_start, end: attrs.period_end};
   }
 
   rangeLabel(range) {
     if (!range) return this.t("total");
-    const day = value => {
-      const [, month, date] = value.split("-").map(Number);
-      return `${date}.${month}.`;
-    };
-    return `${day(range.start)}–${day(range.end)}`;
+    const locale = this.card._hass?.locale?.language || "en";
+    const day = date => date.toLocaleDateString(locale, {day: "numeric", month: "numeric"});
+    const start = new Date(range.start);
+    // The end is exclusive: step back a millisecond, not a day, or a DST week loses a day.
+    const last = new Date(new Date(range.end).getTime() - 1);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(last.getTime())) return this.t(this.period);
+    return `${day(start)}–${day(last)}`;
   }
 
   warningLabel(warnings) {
@@ -704,6 +678,7 @@ export class HistoryView {
     const range = this.exportRange();
     const data = {format: "csv"};
     if (range) { data.start = range.start; data.end = range.end; }
+    if (this.vehicle) data.vehicle = this.vehicle;
     if (this.source.entryId) data.entry_id = this.source.entryId;
     const token = (this.exportToken = (this.exportToken || 0) + 1);
     this.exporting = true;
@@ -847,12 +822,10 @@ export class HistoryView {
     // shows would leave the "load more" button unable to appear.
     const wantsList = !this.options.chartOnly || this.options.showSessions === true;
     const data = {limit: wantsList ? 20 : 1, offset: this.offset};
-    if (this.options.months && this.options.months !== 12) data.months = this.options.months;
-    // A week or a month is unreadable as twelve monthly bars: show one bar per day.
-    const dayView = this.period === "week" || this.period === "month";
-    this.resolution = dayView ? "day" : "month";
-    this.windowDays = this.period === "week" ? 7 : 30;
-    if (dayView) { data.resolution = "day"; data.days = this.windowDays; }
+    // The bars cover the same calendar period and the same car as the figures above
+    // them: a week and a month by day, a year and the total by month.
+    data.period = this.period;
+    this.resolution = this.period === "week" || this.period === "month" ? "day" : "month";
     if (this.source.entryId) data.entry_id = this.source.entryId;
     // Missing period sensors must not silently show another period's list, and with
     // several devices an unprovable mapping must not mix two histories.
@@ -890,7 +863,7 @@ export class HistoryView {
     const money = this.metric === "cost";
     const daily = this.resolution === "day";
     const all = this.buckets || this.months;
-    const months = daily ? all : (this.options.months ? all.slice(-this.options.months) : all);
+    const months = all;
     // Paid and avoided money are two separate facts on one shared axis: `cost`
     // already contains the PV tariff, so they must never be stacked or summed.
     const paid = month => (numeric(month.cost) ? Math.max(0, month.cost) : 0);
@@ -899,12 +872,11 @@ export class HistoryView {
     // height is what the charge would have cost without the own PV.
     const value = month => (money ? paid(month) + avoided(month) : Math.max(0, month.energy_kwh || 0));
     const max = Math.max(0, ...months.map(value));
-    const now = new Date();
-    const current = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     const keyOf = month => month.key || month.month || month.day || "";
-    const currentKey = daily
-      ? `${current}-${String(now.getDate()).padStart(2, "0")}`
-      : current;
+    // The server marks the bucket holding today; an answer without the flag (a
+    // response built by hand, an older service) falls back to the newest bucket.
+    const flagged = months.findIndex(month => month.current === true);
+    const currentIndex = flagged >= 0 ? flagged : months.length - 1;
     const html = months.map((month, index) => {
       const total = value(month);
       const height = max ? total / max * 100 : 0;
@@ -941,14 +913,19 @@ export class HistoryView {
       // Seven days fit seven labels; thirty do not, so those get every fifth and the
       // newest. Three labels in a week read as "the rest has no data".
       const every = months.length <= 10 ? 1 : 5;
+      // A week reads by weekday (Mo, Di …); a month by date, every fifth plus today.
       const tick = Number.isNaN(date.getTime()) ? keyOf(month)
-        : daily ? (index % every === 0 || index === months.length - 1 ? String(date.getDate()) : "")
-        : date.toLocaleDateString(locale, {month: "short"});
+        : daily && months.length <= 7 ? date.toLocaleDateString(locale, {weekday: "short"})
+        : daily ? (index % every === 0 || index === currentIndex ? String(date.getDate()) : "")
+        : months.length > 12 && date.getMonth() === 0
+          ? date.toLocaleDateString(locale, {month: "short", year: "2-digit"})
+          : date.toLocaleDateString(locale, {month: "short"});
       const pressed = index === this.selectedIndex;
       const controls = this.compact ? "" : ` role="button" tabindex="-1" aria-pressed="${pressed}"${pressed ? " data-selected" : ""} aria-label="${esc(label)}"`;
       // An empty day is a fact, not a gap: mark it in every layout, not only the tile.
       const idleAttr = Number(month.sessions || 0) === 0 ? " data-idle" : "";
-      return `<div class="history-column"${controls} data-index="${index}" title="${esc(label)}"${keyOf(month) === currentKey ? " data-current" : ""}${idleAttr}>
+      const futureAttr = month.future === true ? " data-future" : "";
+      return `<div class="history-column"${controls} data-index="${index}" title="${esc(label)}"${index === currentIndex ? " data-current" : ""}${idleAttr}${futureAttr}>
         <div class="history-track"><div class="history-bar" style="height:${height}%">${bars}</div></div><span>${esc(tick)}</span></div>`;
     }).join("");
     this.selectionLabels = months.map(month => this.describeBucket(month));
@@ -970,9 +947,17 @@ export class HistoryView {
     }
     chart.dataset.money = money ? "1" : "0";
     chart.dataset.daily = daily ? "1" : "0";
-    if (!Number.isInteger(this.selectedIndex) || this.selectedIndex >= months.length) {
-      this.selectedIndex = months.length - 1;
+    // A new period (or a new set of days) starts on today, not on the last column: in
+    // a calendar week or month the last column usually lies in the future.
+    const keys = months.map(keyOf).join("|");
+    if (this.chartKeys !== keys) {
+      this.chartKeys = keys;
+      this.selectedIndex = currentIndex;
     }
+    if (!Number.isInteger(this.selectedIndex) || this.selectedIndex >= months.length) {
+      this.selectedIndex = currentIndex;
+    }
+    this.currentIndex = currentIndex;
     this.chartMonths = months;
     this.selectIndex(this.selectedIndex);
     // Two bars per month need a readable minimum; below that the chart scrolls.
@@ -980,12 +965,12 @@ export class HistoryView {
     // A tile fits all bars: 30 days at 320 px must not need a scrollbar.
     const minimum = this.compact ? 3 : (money ? 30 : (daily ? 12 : 0));
     chart.style.gridTemplateColumns = `repeat(${Math.max(1, months.length)}, minmax(${minimum}px, 1fr))`;
-    const span = daily ? this.windowDays : (this.options.months || 12);
-    const caption = (daily
-      ? this.t(money ? "chart_cost_days" : "chart_days").replace("{days}", span)
-      : this.t(money ? "chart_cost" : "chart_months").replace("{months}", span));
+    const caption = this.t(daily
+      ? (money ? "chart_cost_days" : "chart_days")
+      : (money ? "chart_cost" : "chart_months")).replace("{range}", this.chartRange(months));
+    // The bars follow the vehicle filter, so the caption names the car.
     this.panel.querySelector("figcaption").textContent =
-      this.vehicle ? `${caption} · ${this.t("all_vehicles")}` : caption;
+      this.vehicle ? `${caption} · ${this.vehicle}` : caption;
     const legend = this.panel.querySelector(".history-legend");
     const items = money
       ? [[this.t("paid"), "paid"], [this.t("avoided"), "avoided"]]
@@ -1106,11 +1091,34 @@ export class HistoryView {
     return `<span>${esc(when)}</span> · ${parts.join(" · ")}`;
   }
 
-  scrollToNewest() {
-    const chart = this.panel?.querySelector(".history-chart");
-    if (chart && chart.scrollWidth > chart.clientWidth + 1) {
-      chart.scrollLeft = chart.scrollWidth;
+  chartRange(buckets) {
+    // "30.11.–6.12.", "Dezember 2026", "2026", "seit November 2025": the same calendar
+    // period the figures above the chart describe.
+    const locale = this.card._hass?.locale?.language || this.card._hass?.language || "en";
+    const keyOf = bucket => String(bucket.key || bucket.month || bucket.day || "");
+    if (!buckets.length) return this.t(this.period);
+    const first = keyOf(buckets[0]), last = keyOf(buckets[buckets.length - 1]);
+    const at = key => new Date(`${key.length === 7 ? `${key}-01` : key.slice(0, 10)}T12:00:00`);
+    const start = at(first), end = at(last);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return this.t(this.period);
+    if (this.period === "week") {
+      const day = date => date.toLocaleDateString(locale, {day: "numeric", month: "numeric"});
+      return `${day(start)}–${day(end)}`;
     }
+    if (this.period === "month") return start.toLocaleDateString(locale, {month: "long", year: "numeric"});
+    if (this.period === "year") return String(start.getFullYear());
+    return this.t("since").replace("{month}", start.toLocaleDateString(locale, {month: "long", year: "numeric"}));
+  }
+
+  scrollToNewest() {
+    // Keep today in view: in a calendar month the right edge is the end of the month.
+    const chart = this.panel?.querySelector(".history-chart");
+    if (!chart || chart.scrollWidth <= chart.clientWidth + 1) return;
+    const today = chart.querySelector(".history-column[data-current]");
+    if (!today) { chart.scrollLeft = chart.scrollWidth; return; }
+    // Geometry from the boxes, so it does not matter which ancestor is positioned.
+    const right = today.getBoundingClientRect().right - chart.getBoundingClientRect().left + chart.scrollLeft;
+    chart.scrollLeft = Math.max(0, right - chart.clientWidth + 8);
   }
 
   renderList() {

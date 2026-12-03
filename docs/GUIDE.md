@@ -368,21 +368,22 @@ A charge starts when the power stays above the minimum power for the minimum dur
 It ends when no power flows for the end-of-charge time, even if the car stays plugged
 in. All three numbers are options, because every household has a different noise floor.
 
-### Two different windows
+### One period for figures and bars
 
-The history view mixes two windows, and knowing which is which prevents most
-confusion:
+The figures above the chart and the bars below it always describe the same thing:
 
-- **The KPI row** above the chart comes from the period sensor. For *month* that is the
-  calendar month, day 1 to the last day, even if the month just started.
-- **The bars** always roll: one bar per day for the last 7 or 30 days, one bar per month
-  for the last 12 months. A bar chart does not stop at a calendar boundary.
+- **Week** is Monday to Sunday, **month** the 1st to the last day, one bar per day.
+- **Year** is January to December, **total** every month since the first charge, one
+  bar per month.
 
-The note under the KPIs names both windows, so a half-finished month with a full bar
-chart is not a bug. Week and month draw daily bars; year and total draw monthly bars.
+Early in a month most bars are still to come. Days after today stay empty and have no
+mark on the baseline, so a quiet day you lived through and a day that has not happened
+yet look different. Today is preselected.
 
-A vehicle filter narrows the list and the KPIs; the bars always show all cars, so a
-filter never changes the history you are looking at.
+A vehicle filter narrows everything: the list, the figures, the bars and the CSV export.
+
+Up to 1.4.0 the bars rolled over the last 7 or 30 days or 12 months and ignored the
+vehicle filter. Figures and bars could therefore disagree; that is gone.
 
 ### Seeing and correcting
 
@@ -589,7 +590,8 @@ one wallbox; `cleanup_exports` works on the shared folder and takes only `apply`
 `keep_hours`.
 
 `get_history` returns `sessions`, `count`, `months` and `buckets` (the chart data), plus
-the `offset` and `limit` it applied. Archived months appear in `months` as totals; their
+the `offset` and `limit` it applied. With `period: week|month|year|total` the buckets cover
+that calendar period and follow `vehicle`, exactly like the card. Archived months appear in `months` as totals; their
 individual charges are not in `sessions`.
 
 ### A few recipes
@@ -677,8 +679,8 @@ wallbox stops the current, not the integration.
   window.
 - **Guard.** An entity that, while on or unknown, tells the automatic to stay out.
 - **PV quota.** The minimum share of a hybrid charge that must come from the roof.
-- **KPI row.** The four numbers above the chart; they use the period sensor's calendar
-  window, while the bars roll.
+- **KPI row.** The four numbers above the chart. They and the bars below cover the same
+  calendar period and the same car.
 
 ---
 

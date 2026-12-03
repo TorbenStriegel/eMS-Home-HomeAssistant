@@ -135,7 +135,10 @@ const call = async data => {
   const picked = sessions.filter(s => !vehicle || s.vehicle === vehicle);
   return { response: { sessions: picked.slice(data.offset || 0, (data.offset || 0) + (data.limit || 20)),
     count: picked.length, offset: data.offset || 0, limit: data.limit || 20, months,
-    ...(data.resolution === "day" ? { buckets: dayBuckets(data.days || 30) } : {}) } };
+    // A rough stand-in for the calendar buckets: days for a week or a month, months else.
+    ...(data.period === "week" ? { buckets: dayBuckets(7) }
+      : data.period === "month" ? { buckets: dayBuckets(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate()) }
+      : data.resolution === "day" ? { buckets: dayBuckets(data.days || 30) } : {}) } };
 };
 const hass = {
   states, entities, locale: { language: lang }, language: lang.slice(0, 2),
