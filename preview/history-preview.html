@@ -107,10 +107,45 @@ const calendarBuckets = (period) => {
       current: key === ym(today), future};
   });
 };
+// The last 7 / 30 days or 12 months, today last, plus the totals the server sums.
+const rollingAnswer = (period) => {
+  if (period === "total") return {buckets: calendarBuckets("total")};
+  const today = new Date(); today.setHours(12, 0, 0, 0);
+  const daily = period !== "year", length = period === "week" ? 7 : period === "month" ? 30 : 12;
+  const buckets = Array.from({length}, (_, n) => {
+    const back = length - 1 - n;
+    if (daily) {
+      const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - back, 12);
+      const key = ymd(date), hasData = date.getDate() % 4 !== 2;
+      return {day: key, key, sessions: hasData ? 1 : 0,
+        energy_kwh: hasData ? 6.2 + (date.getDate() % 5) * 2.1 : 0,
+        energy_grid_kwh: hasData ? 3.1 + (date.getDate() % 3) : 0,
+        energy_pv_kwh: hasData ? 3.1 + (date.getDate() % 5) * 2.1 - (date.getDate() % 3) : 0,
+        cost: hasData ? 1.2 + (date.getDate() % 4) * 0.35 : null,
+        saved: hasData ? 0.4 + (date.getDate() % 3) * 0.2 : null, current: back === 0, future: false};
+    }
+    const date = new Date(today.getFullYear(), today.getMonth() - back, 1, 12), i = date.getMonth();
+    return {month: ym(date), key: ym(date), sessions: Math.max(1, Math.round(energy[i] / 9)),
+      energy_kwh: energy[i], cost: costs[i], saved: savings[i], current: back === 0, future: false};
+  });
+  const sum = key => buckets.reduce((t, b) => t + (Number.isFinite(b[key]) ? b[key] : 0), 0);
+  const first = daily ? new Date(today.getFullYear(), today.getMonth(), today.getDate() - (length - 1))
+    : new Date(today.getFullYear(), today.getMonth() - 11, 1);
+  const end = daily ? new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1)
+    : new Date(today.getFullYear(), today.getMonth() + 1, 1);
+  return {buckets, window: "rolling", period, range: {start: first.toISOString(), end: end.toISOString()},
+    vehicles: ["Mercedes", "Seat"],
+    totals: {sessions: sum("sessions"), energy_kwh: sum("energy_kwh"), cost: sum("cost"), saved: sum("saved"),
+      priced_sessions: buckets.filter(b => Number.isFinite(b.cost)).length,
+      avg_kwh: sum("sessions") ? sum("energy_kwh") / sum("sessions") : 0}};
+};
 const dark = !location.search.includes("light");
 const hass = { themes: {darkMode: dark},language: "de", locale: {language: "de-DE"}, states: {}, entities: {},
   callWS: async message => {
     const data = message.service_data || {};
+    if (data.window === "rolling") {
+      return {response: {sessions, count: 1, offset: 0, limit: 20, months, ...rollingAnswer(data.period)}};
+    }
     const buckets = data.period ? calendarBuckets(data.period)
       : data.resolution === "day" ? dayBuckets(data.days || 30) : months;
     return {response: {sessions, count: 1, offset: 0, limit: 20, months, buckets}};

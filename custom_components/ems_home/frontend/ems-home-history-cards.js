@@ -7,6 +7,7 @@ const {HistoryView, STRINGS} = await import(
 );
 
 const PERIODS = ["week", "month", "year", "total"];
+const WINDOWS = ["rolling", "calendar"];
 const METRICS = ["energy", "cost"];
 const STYLES = `
   :host { display: block; min-width: 0; box-sizing: border-box; }
@@ -42,6 +43,7 @@ class HistoryCard extends HTMLElement {
       throw new Error("months: integer 6–24");
     }
     if (!METRICS.includes(next.metric)) throw new Error("metric: energy | cost");
+    if (next.window !== undefined && !WINDOWS.includes(next.window)) throw new Error("window: rolling | calendar");
     if (next.title !== undefined && typeof next.title !== "string") throw new Error("title: string");
     if (next.show_sessions !== undefined && typeof next.show_sessions !== "boolean") {
       throw new Error("show_sessions: boolean");
@@ -90,6 +92,7 @@ class HistoryCard extends HTMLElement {
       standalone: true,
       chartOnly: this.chartOnly,
       period: this._config.period,
+      window: this._config.window,
       vehicle: this.chartOnly ? "" : this._config.vehicle,
       metric: this._config.metric,
       title: this._config.title,
@@ -145,12 +148,16 @@ class HistoryCard extends HTMLElement {
 
 const FIELD_LABELS = {
   de: {title: "Überschrift", period: "Startzeitraum", layout: "Darstellung",
+       window: "Zeitfenster", rolling: "Rollierend (letzte 7/30 Tage, 12 Monate)",
+       calendar: "Kalender (diese Woche, dieser Monat, dieses Jahr)",
        months: "Monate im Diagramm", metric: "Diagramm zeigt", vehicle: "Fahrzeug (Vorauswahl)",
        entry_id: "Config Entry (nur bei mehreren Geräten)", energy: "Energie (kWh)", cost: "Kosten (€)",
        show_sessions: "Ladevorgänge auflisten (erweitert)",
        show_export: "CSV-Export in der Karte zeigen",
        full: "Groß", compact: "Kompakt", all: "Alle Fahrzeuge"},
   en: {title: "Title", period: "Initial period", layout: "Layout",
+       window: "Time window", rolling: "Rolling (last 7/30 days, 12 months)",
+       calendar: "Calendar (this week, this month, this year)",
        months: "Months in the chart", metric: "Chart shows", vehicle: "Vehicle (preset)",
        entry_id: "Config entry (several devices only)", energy: "Energy (kWh)", cost: "Cost (€)",
        show_sessions: "List charging sessions (advanced)",
@@ -158,7 +165,7 @@ const FIELD_LABELS = {
        full: "Full", compact: "Compact", all: "All vehicles"},
 };
 
-const HISTORY_CARD_DEFAULTS = {period: "month", layout: "full", months: 12, metric: "energy",
+const HISTORY_CARD_DEFAULTS = {period: "month", window: "rolling", layout: "full", months: 12, metric: "energy",
   show_sessions: false, show_export: true};
 
 class HistoryCardEditor extends HTMLElement {
@@ -190,6 +197,8 @@ class HistoryCardEditor extends HTMLElement {
     const fields = [
       {name: "title", selector: {text: {}}},
       {name: "period", selector: {select: {mode: "dropdown", options: periodOptions}}},
+      {name: "window", selector: {select: {mode: "dropdown", options: WINDOWS.map(value => ({
+        value, label: this._text(value)}))}}},
       {name: "metric", selector: {select: {mode: "dropdown", options: [
         {value: "energy", label: this._text("energy")}, {value: "cost", label: this._text("cost")}]}}},
     ];
@@ -223,9 +232,11 @@ class HistoryCardEditor extends HTMLElement {
     const lang = (this._hass?.locale?.language || this._hass?.language || "en").slice(0, 2);
     const text = {
       de: {vehicle: "Wirkt auf Liste, Kennzahlen und Balken.",
+           window: "Standard rollierend: immer ein volles Diagramm. Kalender passt zu den Zeitraum-Sensoren.",
            show_sessions: "Standard aus. Zeigt unter dem Diagramm die einzelnen Ladevorgänge.",
            show_export: "Standard an. Das Download-Symbol über dem Diagramm und der Ersatzlink."},
       en: {vehicle: "Affects the list, the figures and the bars.",
+           window: "Rolling by default: always a full chart. Calendar matches the period sensors.",
            show_sessions: "Off by default. Shows the individual charging sessions below the chart.",
            show_export: "On by default. The download symbol above the chart and its fallback link."},
     };

@@ -55,8 +55,9 @@ show_flows: true     # animated energy flow
 show_controls: true  # mode buttons + PV quota slider
 show_automatic: true # Automatic button above the modes (needs the option in the integration)
 show_history: true   # the History button in the header
-history:             # optional: how the History window opens (six keys of the history card)
+history:             # optional: how the History window opens (seven keys of the history card)
   period: week       # week | month (default) | year | total
+  window: calendar   # rolling (default: last 7/30 days, 12 months) | calendar
   metric: cost       # energy (default) | cost
   title: Charging history # heading of the window, default "History"/"Verlauf"
   vehicle: SEAT Leon # preset the vehicle filter, default all vehicles
@@ -66,7 +67,7 @@ history:             # optional: how the History window opens (six keys of the h
 
 Every key of `history:` is optional and can also be set in the visual editor under
 **History window**; the editor only writes what differs from the defaults. Only
-these six keys are accepted (`layout` or `entry_id` belong to the standalone
+these seven keys are accepted (`layout` or `entry_id` belong to the standalone
 history card); a misspelt key is reported, e.g. `history.show_sesions: unknown`.
 A blank `vehicle` or `title` counts as not set.
 

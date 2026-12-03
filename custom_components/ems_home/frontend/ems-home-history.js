@@ -36,6 +36,8 @@ export const STRINGS = {
     history_description: "Ladehistorie mit Filtern, Details und Löschen.",
     chart_description: "Kennzahlen und Ladeenergie des Zeitraums ohne Verlaufsliste.",
     week: "Woche", month: "Monat", year: "Jahr", total: "Gesamt", close: "Schließen",
+    roll_week: "7 Tage", roll_month: "30 Tage", roll_year: "12 Monate",
+    last_week: "letzte 7 Tage", last_month: "letzte 30 Tage", last_year: "letzte 12 Monate",
     sessions: "Vorgänge", average: "Ø {value} kWh je Vorgang", vehicle: "Fahrzeug", all: "Alle",
     kpi_energy: "Energie (kWh)", kpi_cost: "Kosten (€)", kpi_saved: "Ersparnis (€)",
     empty: "Noch keine abgeschlossenen Ladevorgänge in dieser Auswahl.",
@@ -88,6 +90,8 @@ export const STRINGS = {
     history_description: "Charging history with filters, details and deletion.",
     chart_description: "Key figures and charging energy of the period without a session list.",
     week: "Week", month: "Month", year: "Year", total: "Total", close: "Close",
+    roll_week: "7 days", roll_month: "30 days", roll_year: "12 months",
+    last_week: "last 7 days", last_month: "last 30 days", last_year: "last 12 months",
     sessions: "Sessions", average: "Ø {value} kWh per session", vehicle: "Vehicle", all: "All",
     kpi_energy: "Energy (kWh)", kpi_cost: "Cost (€)", kpi_saved: "Savings (€)",
     empty: "No completed charging sessions in this selection yet.",
@@ -292,6 +296,9 @@ export class HistoryView {
     // smaller type. Everything interactive stays in the full layout.
     this.compact = options.compact === true;
     this.period = options.period || "month";
+    // "rolling" (default): the last 7 / 30 days and 12 months, a full chart on any day.
+    // "calendar": this week, this month, this year, like the period sensors.
+    this.window = options.window === "calendar" ? "calendar" : "rolling";
     this.vehicle = options.vehicle || "";
     // "energy" shows kWh per month, "cost" shows paid and avoided money.
     this.metric = options.metric === "cost" ? "cost" : "energy";
@@ -503,11 +510,24 @@ export class HistoryView {
     }
   }
 
+  periodLabel(period = this.period) {
+    // Rolling windows say how far back they reach; the total has no window to name.
+    return this.window === "rolling" && period !== "total" ? this.t(`roll_${period}`) : this.t(period);
+  }
+
+  /** The server's answer for the period and car on screen, or null while it loads. */
+  windowAnswer() {
+    const answer = this.windowData;
+    return answer && answer.key === `${this.period}|${this.vehicle}` ? answer : null;
+  }
+
   compactRange(attrs) {
     // "Woche · 17.–23.11." is the one line of orientation the tile keeps.
-    const label = this.t(this.period);
-    const start = attrs.period_start ? new Date(attrs.period_start) : null;
-    const end = attrs.period_end ? new Date(attrs.period_end) : null;
+    const label = this.periodLabel();
+    const bounds = this.window === "rolling" ? (this.windowAnswer()?.range || {})
+      : {start: attrs.period_start, end: attrs.period_end};
+    const start = bounds.start ? new Date(bounds.start) : null;
+    const end = bounds.end ? new Date(bounds.end) : null;
     const locale = this.card._hass?.locale?.language || "en";
     if (!start || Number.isNaN(start.getTime())) return label;
     const day = date => date.toLocaleDateString(locale, {day: "numeric", month: "numeric"});
@@ -549,7 +569,14 @@ export class HistoryView {
     ]);
     const changed = this.sourceSignature !== undefined && sourceSignature !== this.sourceSignature;
     this.sourceSignature = sourceSignature;
-    const vehicles = attrs.by_vehicle || {};
+    // Rolling windows have no sensor: the figures come with the chart's own answer,
+    // summed by the server over exactly the bars below them.
+    const rolling = this.window === "rolling";
+    const answer = rolling ? this.windowAnswer() : null;
+    const waiting = rolling && !answer;
+    const vehicles = rolling
+      ? Object.fromEntries((this.windowData?.vehicles || []).map(name => [name, {}]))
+      : attrs.by_vehicle || {};
     const select = this.panel.querySelector("[data-vehicle]");
     // Preserve an active filter even when its vehicle has no charges in this period.
     const names = [...new Set([...Object.keys(vehicles), ...(this.vehicle ? [this.vehicle] : [])])];
@@ -563,10 +590,12 @@ export class HistoryView {
       select.parentNode.hidden = names.length === 0;
       select.previousElementSibling.textContent = this.t("vehicle");
     }
-    const values = this.vehicle ? (vehicles[this.vehicle] || {sessions: 0, energy_kwh: 0}) : {
-      ...attrs, energy_kwh: Number.parseFloat(sensor?.state),
-    };
-    const average = this.vehicle ? (values.sessions ? values.energy_kwh / values.sessions : 0) : attrs.avg_kwh;
+    const values = rolling ? (answer?.totals || {})
+      : this.vehicle ? (vehicles[this.vehicle] || {sessions: 0, energy_kwh: 0}) : {
+        ...attrs, energy_kwh: Number.parseFloat(sensor?.state),
+      };
+    const average = rolling ? values.avg_kwh
+      : this.vehicle ? (values.sessions ? values.energy_kwh / values.sessions : 0) : attrs.avg_kwh;
     // Units live in the label, so the four values stay one line and the average
     // becomes a shared footnote instead of stretching a single tile.
     const kpis = this.compact
@@ -581,13 +610,16 @@ export class HistoryView {
         ["cost", this.t("kpi_cost"), this.money(values.cost), ""],
         ["saved", this.t("kpi_saved"), this.money(values.saved), ""],
       ];
-    const html = kpis.map(([key, label, value, sub]) => `<div class="history-kpi" data-kpi="${key}"><small>${esc(label)}</small><b>${esc(this.loadError || this.unavailable ? "–" : value)}</b><small>${esc(this.loadError || this.unavailable ? "" : sub)}</small></div>`).join("");
+    const html = kpis.map(([key, label, value, sub]) => `<div class="history-kpi" data-kpi="${key}"><small>${esc(label)}</small><b>${esc(this.loadError || this.unavailable || waiting ? "–" : value)}</b><small>${esc(this.loadError || this.unavailable || waiting ? "" : sub)}</small></div>`).join("");
     const tiles = this.panel.querySelector(".history-kpis");
     if (tiles.innerHTML !== html) tiles.innerHTML = html;
     const average_note = values.sessions
       ? this.t("average").replace("{value}", this.fmt(average, 1)) : "";
-    const partial_note = this.vehicle ? this.t("vehicle_saved") :
-      numeric(attrs.priced_sessions) && attrs.priced_sessions < attrs.sessions ? this.t("partial") : "";
+    // Per car the saving is only missing for the sensor figures; the window's own
+    // totals are summed from the sessions and carry it.
+    const priced = rolling ? values : attrs;
+    const partial_note = this.vehicle && !rolling ? this.t("vehicle_saved") :
+      numeric(priced.priced_sessions) && priced.priced_sessions < priced.sessions ? this.t("partial") : "";
     // The bars cover the same calendar period and the same vehicle as these figures,
     // so the note only carries what the numbers themselves cannot say.
     const note = this.panel.querySelector("[data-kpi-note]");
@@ -601,17 +633,17 @@ export class HistoryView {
       if (chart) {
         chart.setAttribute("aria-label", (this.metric === "cost"
           ? this.t("compact_summary")
-            .replace("{period}", this.t(this.period))
+            .replace("{period}", this.periodLabel())
             .replace("{cost}", this.money(values.cost))
             .replace("{saved}", this.money(values.saved))
           : this.t("compact_summary_energy")
-            .replace("{period}", this.t(this.period))
+            .replace("{period}", this.periodLabel())
             .replace("{energy}", this.fmt(values.energy_kwh, 1))
             .replace("{sessions}", this.fmt(values.sessions, 0))));
       }
     }
     this.panel.querySelectorAll("[data-period]").forEach(button => {
-      button.textContent = this.t(button.dataset.period);
+      button.textContent = this.periodLabel(button.dataset.period);
       button.setAttribute("aria-pressed", String(button.dataset.period === this.period));
     });
     this.panel.querySelectorAll("[data-metric]").forEach(button => {
@@ -626,9 +658,14 @@ export class HistoryView {
   }
 
   exportRange() {
-    // The file covers what the chart and the figures show: the calendar period of the
-    // period sensor, whose bounds the server computed in its own time zone.
+    // The file covers what the chart and the figures show, with the bounds the server
+    // computed in its own time zone: the rolling window it answered, or the calendar
+    // period of the period sensor.
     if (this.period === "total") return null;  // everything the store still holds
+    if (this.window === "rolling") {
+      const range = this.windowAnswer()?.range;
+      return range?.start && range?.end ? {start: range.start, end: range.end} : null;
+    }
     const attrs = this.source?.[this.period]?.attributes || {};
     if (!attrs.period_start || !attrs.period_end) return null;
     return {start: attrs.period_start, end: attrs.period_end};
@@ -825,18 +862,21 @@ export class HistoryView {
     // The bars cover the same calendar period and the same car as the figures above
     // them: a week and a month by day, a year and the total by month.
     data.period = this.period;
+    if (this.window === "rolling") data.window = "rolling";
     this.resolution = this.period === "week" || this.period === "month" ? "day" : "month";
     if (this.source.entryId) data.entry_id = this.source.entryId;
     // Missing period sensors must not silently show another period's list, and with
     // several devices an unprovable mapping must not mix two histories.
+    // A rolling window needs no sensor bounds: the server sets the window itself.
+    const calendar = this.window !== "rolling";
     if (!this.source.trusted || !sensor ||
-        (this.period !== "total" && (!attrs.period_start || !attrs.period_end))) {
+        (calendar && this.period !== "total" && (!attrs.period_start || !attrs.period_end))) {
       this.error = "target_error";
       this.loading = false;
       this.status();
       return;
     }
-    if (this.period !== "total") { data.start = attrs.period_start; data.end = attrs.period_end; }
+    if (calendar && this.period !== "total") { data.start = attrs.period_start; data.end = attrs.period_end; }
     if (this.vehicle) data.vehicle = this.vehicle;
     try {
       const response = await this.service("get_history", data);
@@ -847,6 +887,12 @@ export class HistoryView {
       this.count = response.sessions.length ? response.count : this.offset;
       this.months = response.months;
       this.buckets = Array.isArray(response.buckets) ? response.buckets : response.months;
+      if (!append) {
+        this.windowData = {key: `${this.period}|${this.vehicle}`, totals: response.totals || null,
+          range: response.range || null, vehicles: Array.isArray(response.vehicles) ? response.vehicles : []};
+      }
+      // Rolling figures arrive with this answer, so paint them now, without a reload.
+      if (this.window === "rolling") this.update(false);
       this.renderChart();
       this.renderList();
     } catch {
@@ -917,7 +963,7 @@ export class HistoryView {
       const tick = Number.isNaN(date.getTime()) ? keyOf(month)
         : daily && months.length <= 7 ? date.toLocaleDateString(locale, {weekday: "short"})
         : daily ? (index % every === 0 || index === currentIndex ? String(date.getDate()) : "")
-        : months.length > 12 && date.getMonth() === 0
+        : (months.length > 12 || this.window === "rolling") && index > 0 && date.getMonth() === 0
           ? date.toLocaleDateString(locale, {month: "short", year: "2-digit"})
           : date.toLocaleDateString(locale, {month: "short"});
       const pressed = index === this.selectedIndex;
@@ -1096,6 +1142,7 @@ export class HistoryView {
     // period the figures above the chart describe.
     const locale = this.card._hass?.locale?.language || this.card._hass?.language || "en";
     const keyOf = bucket => String(bucket.key || bucket.month || bucket.day || "");
+    if (this.window === "rolling" && this.period !== "total") return this.t(`last_${this.period}`);
     if (!buckets.length) return this.t(this.period);
     const first = keyOf(buckets[0]), last = keyOf(buckets[buckets.length - 1]);
     const at = key => new Date(`${key.length === 7 ? `${key}-01` : key.slice(0, 10)}T12:00:00`);

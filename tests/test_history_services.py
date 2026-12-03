@@ -1216,3 +1216,141 @@ def test_cleanup_service_deletes_when_applied(tmp_path):
         assert not path.exists()
 
     asyncio.run(run())
+
+
+# --- rolling windows: the last 7 / 30 days, the last 12 months -------------------------
+
+
+def _same_figures(result):
+    """The figures above the chart are the sum of its bars."""
+    totals = result["totals"]
+    return _totals(result["buckets"]) == (totals["sessions"], totals["energy_kwh"])
+
+
+def test_rolling_week_is_the_last_seven_days_with_today_last(tmp_path):
+    """NOW is Tuesday 24.11.2026 noon: the window is Wednesday 18.11. to today."""
+    async def run():
+        hass, _ = await setup(tmp_path, [
+            record("too-old", started_at="2026-11-17T10:00:00+00:00"),
+            record("first-day", started_at="2026-11-17T23:30:00+00:00"),  # 18.11. 00:30 local
+            record("today", started_at="2026-11-24T10:00:00+00:00"),
+        ])
+        result = await call(hass, period="week", window="rolling")
+        buckets = result["buckets"]
+        assert [b["day"] for b in buckets] == [f"2026-11-{d}" for d in range(18, 25)]
+        assert [b["current"] for b in buckets] == [False] * 6 + [True]
+        assert not any(b["future"] for b in buckets)
+        assert _same_figures(result) and result["totals"]["sessions"] == 2
+        assert result["range"] == {"start": "2026-11-18T00:00:00+01:00",
+                                   "end": "2026-11-25T00:00:00+01:00"}
+        # Without dates the list covers the same window as the chart.
+        assert result["count"] == 2
+        assert {s["id"] for s in result["sessions"]} == {"first-day", "today"}
+        assert result["window"] == "rolling" and result["period"] == "week"
+
+    asyncio.run(run())
+
+
+def test_rolling_month_is_thirty_days(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, [
+            record("day-31", started_at="2026-10-25T10:00:00+00:00"),
+            record("day-30", started_at="2026-10-26T10:00:00+00:00"),
+        ])
+        result = await call(hass, period="month", window="rolling")
+        buckets = result["buckets"]
+        assert len(buckets) == 30 and buckets[0]["day"] == "2026-10-26" and buckets[-1]["day"] == "2026-11-24"
+        assert _same_figures(result) and result["totals"]["sessions"] == 1
+
+    asyncio.run(run())
+
+
+def test_rolling_week_survives_the_switch_to_summer_time(tmp_path, monkeypatch):
+    """29 March 2026 has 23 hours; the seven days stay seven distinct local days."""
+    async def run():
+        monkeypatch.setattr(dt_util, "now", lambda: datetime(2026, 3, 30, 12, tzinfo=BERLIN))
+        hass, _ = await setup(tmp_path, [
+            record("dst-day", started_at="2026-03-29T21:30:00+00:00"),  # 23:30 local
+        ])
+        result = await call(hass, period="week", window="rolling")
+        days = [b["day"] for b in result["buckets"]]
+        assert days == [f"2026-03-{d}" for d in range(24, 31)]
+        assert result["buckets"][5]["sessions"] == 1 and _same_figures(result)
+        assert result["range"]["start"] == "2026-03-24T00:00:00+01:00"
+        assert result["range"]["end"] == "2026-03-31T00:00:00+02:00"
+
+    asyncio.run(run())
+
+
+def test_rolling_year_is_the_last_twelve_months(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, [
+            record("too-old", started_at="2025-11-30T10:00:00+00:00"),
+            record("first-month", started_at="2025-12-01T10:00:00+00:00"),
+            record("this-month", started_at="2026-11-02T10:00:00+00:00"),
+        ])
+        result = await call(hass, period="year", window="rolling")
+        buckets = result["buckets"]
+        assert [b["month"] for b in buckets][0] == "2025-12" and buckets[-1]["month"] == "2026-11"
+        assert len(buckets) == 12 and [b["current"] for b in buckets].count(True) == 1
+        assert buckets[-1]["current"] and not any(b["future"] for b in buckets)
+        assert _same_figures(result) and result["totals"]["sessions"] == 2
+
+    asyncio.run(run())
+
+
+def test_rolling_total_matches_the_calendar_total(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, [
+            record("old", started_at="2025-06-01T10:00:00+00:00"),
+            record("new", started_at="2026-11-02T10:00:00+00:00"),
+        ])
+        rolling = await call(hass, period="total", window="rolling")
+        calendar = await call(hass, period="total")
+        assert rolling["buckets"] == calendar["buckets"] and rolling["totals"] == calendar["totals"]
+        assert rolling["range"] == {"start": None, "end": None} and _same_figures(rolling)
+        assert rolling["buckets"][0]["month"] == "2025-06" and rolling["count"] == 2
+
+    asyncio.run(run())
+
+
+def test_rolling_figures_follow_the_vehicle_and_keep_the_saving(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, [
+            record("seat", started_at="2026-11-20T10:00:00+00:00", vehicle="Seat"),
+            record("benz", started_at="2026-11-21T10:00:00+00:00", vehicle="Mercedes",
+                   energy_wh=20000, cost=6.0, saved=1.5),
+        ])
+        result = await call(hass, period="week", window="rolling", vehicle="Mercedes")
+        assert result["totals"]["sessions"] == 1 and result["totals"]["energy_kwh"] == 20.0
+        # Per car the saving is known again: it comes from the sessions themselves.
+        assert result["totals"]["saved"] == 1.5 and result["totals"]["cost"] == 6.0
+        assert result["vehicles"] == ["Mercedes", "Seat"] and _same_figures(result)
+        assert [s["id"] for s in result["sessions"]] == ["benz"]
+
+    asyncio.run(run())
+
+
+def test_calendar_totals_equal_the_period_sensor(tmp_path):
+    async def run():
+        hass, coordinator = await setup(tmp_path, [
+            record("monday", started_at="2026-11-23T10:00:00+00:00"),
+            record("last-week", started_at="2026-11-20T10:00:00+00:00"),
+        ])
+        result = await call(hass, period="week")
+        assert coordinator._history is not None
+        expected = services.summarise(coordinator._history.sessions, *services.period_bounds("week", NOW))
+        expected.pop("by_vehicle", None)
+        assert result["totals"] == expected and result["window"] == "calendar"
+        assert result["range"]["start"] == "2026-11-23T00:00:00+01:00"
+
+    asyncio.run(run())
+
+
+def test_rolling_window_is_validated(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path)
+        with pytest.raises(vol.Invalid):
+            await call(hass, period="week", window="sliding")
+
+    asyncio.run(run())

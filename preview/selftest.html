@@ -44,10 +44,10 @@ const makeHass = ({ withRegistry = true, over = {}, lang = "de-DE" } = {}) => {
 const log = [];
 const check = (name, ok, extra="") => log.push(`${ok?"PASS":"FAIL"}  ${name}${extra!==undefined&&extra!==""?"  ("+extra+")":""}`);
 
-const makeCard = (hass) => {
+const makeCard = (hass, extra = {}) => {
   const c = document.createElement("ems-home-card");
   document.body.appendChild(c);
-  c.setConfig({ type:"custom:ems-home-card", title:"eMS Home" });
+  c.setConfig({ type:"custom:ems-home-card", title:"eMS Home", ...extra });
   c.hass = hass;
   return c;
 };
@@ -657,8 +657,37 @@ customElements.whenDefined("ems-home-card").then(async () => {
         const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
         const ym = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
         const share = vehicle ? 0.5 : 1;  // a filtered car draws half the energy
-        let buckets = null;
-        if (period === "week" || period === "month") {
+        let buckets = null, extra = {};
+        if (message.service_data.window === "rolling" && period !== "total") {
+          // The last 7 / 30 days or 12 months, today last. Data on the newest three
+          // days: [n-3] a charge without a price, [n-2] a real zero saving, [n-1] today.
+          const daily = period !== "year";
+          const length = period === "week" ? 7 : period === "month" ? 30 : 12;
+          buckets = Array.from({length}, (_, n) => {
+            const back = length - 1 - n;
+            const date = daily ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - back)
+              : new Date(now.getFullYear(), now.getMonth() - back, 1);
+            const key = daily ? iso(date) : ym(date);
+            const hasData = back <= 2, noPrice = back === 2;
+            return {[daily ? "day" : "month"]: key, key, sessions: hasData ? 1 : 0,
+              energy_kwh: hasData ? (9.474 - n * 0.1) * share : 0,
+              energy_grid_kwh: hasData ? 7.539 * share : 0, energy_pv_kwh: hasData ? 1.935 * share : 0,
+              cost: hasData && !noPrice ? 2.639 : null,
+              saved: hasData && !noPrice ? (back === 1 ? 0 : 0.677) : null,
+              current: back === 0, future: false};
+          });
+          const sum = key => buckets.reduce((total, b) => total + (Number.isFinite(b[key]) ? b[key] : 0), 0);
+          const sessionsSum = sum("sessions");
+          const first = daily ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - (length - 1))
+            : new Date(now.getFullYear(), now.getMonth() - 11, 1);
+          const end = daily ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+            : new Date(now.getFullYear(), now.getMonth() + 1, 1);
+          extra = {window: "rolling", period, range: {start: first.toISOString(), end: end.toISOString()},
+            totals: {sessions: sessionsSum, energy_kwh: sum("energy_kwh"), cost: sum("cost"), saved: sum("saved"),
+              priced_sessions: buckets.filter(b => Number.isFinite(b.cost)).length,
+              avg_kwh: sessionsSum ? sum("energy_kwh") / sessionsSum : 0},
+            vehicles: [...new Set(records.map(record => record.vehicle).filter(Boolean))].sort()};
+        } else if (period === "week" || period === "month") {
           const first = period === "week"
             ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7))
             : new Date(now.getFullYear(), now.getMonth(), 1);
@@ -690,7 +719,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
           });
         }
         return {response:{sessions:selected.slice(offset,offset+limit), count:selected.length, offset, limit,
-          months:chartMonths, ...(buckets ? {buckets} : {})}};
+          months:chartMonths, ...(buckets ? {buckets} : {}), ...extra}};
       };
       return h;
     };
@@ -704,7 +733,8 @@ customElements.whenDefined("ems-home-card").then(async () => {
     const qa = (c, selector) => [...c.shadowRoot.querySelectorAll(selector)];
     const kpi = (c, name) => q(c, `[data-kpi="${name}"] b`)?.textContent;
     const h = historyHass();
-    const c = makeCard(h);
+    // The main card's history in the calendar window: figures from the period sensors.
+    const c = makeCard(h, {history:{window:"calendar"}});
     const flowBefore = q(c, ".flow");
     check("H no history service call when normal card opens", wsCalls.length === 0);
     check("H no history module fetched before click", !performance.getEntriesByType("resource").some(r => r.name.endsWith("/ems-home-history.js")));
@@ -808,7 +838,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     check("H closing restores original normal-card nodes", !q(c,"ha-card > .wrap").hidden && q(c,".flow") === flowBefore && !q(c,".history-view"));
     c.hass = h;
     check("H closed hass updates make no history request", wsCalls.length === normalCalls);
-    const compact = makeCard(historyHass("en-GB")); compact.setConfig({layout:"compact"});
+    const compact = makeCard(historyHass("en-GB")); compact.setConfig({layout:"compact", history:{window:"calendar"}});
     check("H compact header has translated History button", q(compact,"header [data-history]").textContent === "History");
     await openHistory(compact);
     check("H English view is translated", q(compact,"h2").textContent === "History" && q(compact,'[data-period="week"]').textContent === "Week" && q(compact,"[data-more]").textContent === "Load more");
@@ -816,7 +846,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     records = [records[0]];
     const singleH = historyHass();
     Object.values(singleH.states).forEach(state => { if (state.attributes.by_vehicle) delete state.attributes.by_vehicle; });
-    const single = makeCard(singleH); await openHistory(single);
+    const single = makeCard(singleH, {history:{window:"calendar"}}); await openHistory(single);
     q(single,"[data-list-wrap]").open = true; single._history.renderList();
     check("H single session renders with no more button", qa(single,".history-list details").length === 1 && q(single,"[data-more]").hidden);
     check("H absent by_vehicle hides vehicle filter", q(single,".history-filter").hidden);
@@ -849,7 +879,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     const stableDetail = q(single,".history-list details"), beforeTick = wsCalls.length; single.hass = singleH;
     check("H unchanged hass tick preserves details and makes no service call", q(single,".history-list details") === stableDetail && wsCalls.length === beforeTick);
     const crossH = historyHass();
-    const cross = makeCard(crossH); await openHistory(cross);
+    const cross = makeCard(crossH, {history:{window:"calendar"}}); await openHistory(cross);
     const beforeCross = wsCalls.length;
     crossH.states["sensor.renamed_week"].state = "999";
     cross.hass = crossH; await ready(cross);
@@ -859,7 +889,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     // load even when the entry cannot be derived.
     const displayH = historyHass();
     Object.values(displayH.entities).forEach(entry => { delete entry.config_entry_id; delete entry.unique_id; });
-    const display = makeCard(displayH), beforeDisplay = wsCalls.length; await openHistory(display);
+    const display = makeCard(displayH, {history:{window:"calendar"}}), beforeDisplay = wsCalls.length; await openHistory(display);
     check("H display registry with one device loads without an entry id",
       wsCalls.length === beforeDisplay + 1 && wsCalls[wsCalls.length - 1].service_data.entry_id === undefined &&
       qa(display, "details").length > 0 && !q(display, "[data-status]").textContent.includes("nicht eindeutig"));
@@ -870,14 +900,14 @@ customElements.whenDefined("ems-home-card").then(async () => {
       twoDevicesH.states[id] = twoDevicesH.states[`sensor.renamed_${period}`];
       twoDevicesH.entities[id] = {entity_id:id, platform:"ems_home", device_id:"device-B", translation_key:`history_${period}`};
     }
-    const twoDevices = makeCard(twoDevicesH), beforeTwo = wsCalls.length; await openHistory(twoDevices);
+    const twoDevices = makeCard(twoDevicesH, {history:{window:"calendar"}}), beforeTwo = wsCalls.length; await openHistory(twoDevices);
     check("H two devices without an entry never query all devices",
       wsCalls.length === beforeTwo && q(twoDevices, "[data-status]").textContent.includes("nicht eindeutig"));
     const beforeUnproven = wsCalls.length;
-    twoDevices.setConfig({entry_id:"entry-A"}); await openHistory(twoDevices);
+    twoDevices.setConfig({entry_id:"entry-A", history:{window:"calendar"}}); await openHistory(twoDevices);
     check("H an entry without a provable device mapping is refused",
       wsCalls.length === beforeUnproven && q(twoDevices, "[data-status]").textContent.includes("nicht eindeutig"));
-    twoDevices.setConfig({entry_id:"entry-A", entities:{
+    twoDevices.setConfig({entry_id:"entry-A", history:{window:"calendar"}, entities:{
       history_week:"sensor.renamed_week", history_month:"sensor.renamed_month",
       history_year:"sensor.renamed_year", history_total:"sensor.renamed_total"}});
     await openHistory(twoDevices);
@@ -885,7 +915,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     check("H explicit entities plus entry_id resolve the modern registry",
       wsCalls[wsCalls.length - 1].service_data.entry_id === "entry-A" && qa(twoDevices,".history-list details").length === 1);
     const escapedH = historyHass(); records[0].vehicle = '<img src=x onerror="window.historyXss=true">';
-    const escaped = makeCard(escapedH); await openHistory(escaped);
+    const escaped = makeCard(escapedH, {history:{window:"calendar"}}); await openHistory(escaped);
     q(escaped,"[data-list-wrap]").open = true; escaped._history.renderList();
     check("H external vehicle text is escaped, never markup",
       !q(escaped,".history-list img") &&
@@ -896,7 +926,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     releaseClosed({response:{sessions:records,count:1,months}}); await closeLoad;
     check("H late response after closing cannot resurrect history", !q(escaped,".history-view") && !escaped._history);
     records = Array.from({length:503}, (_, n) => ({...records[0],id:`many-${n}`}));
-    const many = makeCard(historyHass()); await openHistory(many);
+    const many = makeCard(historyHass(), {history:{window:"calendar"}}); await openHistory(many);
     for (let n = 0; n < 25; n++) { q(many,"[data-more]").click(); await ready(many); }
     q(many,"[data-list-wrap]").open = true; many._history.renderList();
     check("H many sessions paginate exactly without loss or duplication", qa(many,".history-list details").length === 503 && new Set(qa(many,".history-list details").map(n => n.dataset.id)).size === 503 && wsCalls[wsCalls.length - 1].service_data.offset === 500 && q(many,"[data-more]").hidden);
@@ -919,8 +949,13 @@ customElements.whenDefined("ems-home-card").then(async () => {
       check(`W ${tag} is registered`, Boolean(customElements.get(tag)));
       const before = wsCalls.length;
       const widget = await standalone(tag); widgets.push(widget);
+      check(`W ${tag} asks for the rolling window by default, without sensor bounds`,
+        wsCalls[wsCalls.length - 1].service_data.window === "rolling" &&
+        !("start" in wsCalls[wsCalls.length - 1].service_data));
       check(`W ${tag} renders without setConfig`, Boolean(q(widget,".history-view")));
       check(`W ${tag} immediately loads exactly once`, wsCalls.length === before + 1 && wsCalls[wsCalls.length - 1].service === "get_history");
+      // The checks below are about the sensor figures: the calendar window.
+      widget.setConfig({window: "calendar"}); widget.hass = historyHass(); await ready(widget);
       check(`W ${tag} defaults to month`, q(widget,'[data-period="month"]').getAttribute("aria-pressed") === "true");
       check(`W ${tag} has no flow or History launch button`, !q(widget,".flow") && !q(widget,"[data-history]"));
       check(`W ${tag} cannot close its only view`, q(widget,"[data-close]").hidden);
@@ -943,14 +978,14 @@ customElements.whenDefined("ems-home-card").then(async () => {
       const attrs = yearHass.states["sensor.renamed_year"].attributes;
       attrs.period_start = new Date(now.getFullYear(),0,1).toISOString();
       attrs.period_end = new Date(now.getFullYear()+1,0,1).toISOString();
-      const yearly = await standalone(tag, {period:"year",title:"My history"}, yearHass); widgets.push(yearly);
+      const yearly = await standalone(tag, {period:"year",title:"My history",window:"calendar"}, yearHass); widgets.push(yearly);
       check(`W ${tag} configured year is selected`, yearly._history.period === "year" && q(yearly,'[data-period="year"]').getAttribute("aria-pressed") === "true");
       check(`W ${tag} configured year sends year sensor bounds`, wsCalls[wsCalls.length - 1].service_data.start === attrs.period_start && wsCalls[wsCalls.length - 1].service_data.end === attrs.period_end);
       check(`W ${tag} custom title survives hass update`, (yearly.hass = yearHass, q(yearly,"h2").textContent === "My history"));
       q(yearly,'[data-period="total"]').click(); await ready(yearly);
       check(`W ${tag} total omits date bounds`, !("start" in wsCalls[wsCalls.length - 1].service_data) && !("end" in wsCalls[wsCalls.length - 1].service_data));
       const english = await standalone(tag, {type:`custom:${tag}`}, historyHass("en-GB")); widgets.push(english);
-      check(`W ${tag} type-only config renders in English`, q(english,"h2").textContent === (isChart ? "Charging summary" : "History") && q(english,'[data-period="week"]').textContent === "Week");
+      check(`W ${tag} type-only config renders in English`, q(english,"h2").textContent === (isChart ? "Charging summary" : "History") && q(english,'[data-period="week"]').textContent === "7 days");
       records = [];
       await widget._history.load();
       check(`W ${tag} empty history does not crash`, q(widget,"[data-status]").textContent.includes("Noch keine") && !q(widget,".history-list details"));
@@ -971,7 +1006,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     check("W vehicle preselection is passed to service", wsCalls[wsCalls.length - 1].service_data.vehicle === "SEAT Leon" && q(selectedWidget,"[data-vehicle]").value === "SEAT Leon");
 
     // ── Compact really is a tile ────────────────────────────────────────────
-    const tile = await standalone("ems-home-history-card", {period:"week", layout:"compact", metric:"cost", title:"Ladeverlauf"});
+    const tile = await standalone("ems-home-history-card", {period:"week", layout:"compact", metric:"cost", title:"Ladeverlauf", window:"calendar"});
     widgets.push(tile);
     check("M compact renders the tile class", Boolean(tile.shadowRoot.querySelector(".history-view.history-compact")));
     check("M compact drops every control", [".history-periods", ".history-filter", "[data-close]", ".history-metrics",
@@ -990,12 +1025,12 @@ customElements.whenDefined("ems-home-card").then(async () => {
     const dst = dstHass.states["sensor.renamed_week"].attributes;
     dst.period_start = "2026-03-23T00:00:00+01:00";
     dst.period_end = "2026-03-30T00:00:00+02:00";
-    const dstTile = await standalone("ems-home-history-card", {period:"week", layout:"compact"}, dstHass);
+    const dstTile = await standalone("ems-home-history-card", {period:"week", layout:"compact", window:"calendar"}, dstHass);
     widgets.push(dstTile);
     check("M compact range survives the switch to summer time",
       Boolean(dstTile.shadowRoot.querySelector(".hc-range")?.textContent.includes("29")));
 
-    const weekFull = await standalone("ems-home-history-card", {period:"week", metric:"cost"});
+    const weekFull = await standalone("ems-home-history-card", {period:"week", metric:"cost", window:"calendar"});
     widgets.push(weekFull);
     const ticks = [...weekFull.shadowRoot.querySelectorAll(".history-column > span")]
       .map(span => span.textContent.trim()).filter(Boolean);
@@ -1123,7 +1158,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
       !q(borrowCard, ".history-list details") && q(borrowCard, "[data-status]").textContent.includes("nicht eindeutig"),
       JSON.stringify(q(borrowCard, "[data-status]").textContent.slice(0, 80)));
     months[11].cost = 2; months[11].saved = 1.5;
-    const metricCard = await standalone("ems-home-history-chart", {period:"month"}); widgets.push(metricCard);
+    const metricCard = await standalone("ems-home-history-chart", {period:"month", window:"calendar"}); widgets.push(metricCard);
     check("W energy metric keeps the energy caption", q(metricCard,"figcaption").textContent.includes("Energie je Tag"));
     q(metricCard,'[data-metric="cost"]').click(); await ready(metricCard);
     check("W cost metric draws one bar with paid and avoided segments",
@@ -1303,7 +1338,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
       chartEditor.setConfig({period});
       check(`E months is no longer offered (${period})`, !chartEditor.shadowRoot.querySelector("ha-form").schema.some(f => f.name === "months"));
     }
-    const weekCard = await standalone("ems-home-history-chart", {period:"week"}); widgets.push(weekCard);
+    const weekCard = await standalone("ems-home-history-chart", {period:"week", window:"calendar"}); widgets.push(weekCard);
     check("W a week asks for the calendar week, Monday to Sunday",
       wsCalls[wsCalls.length - 1].service_data.period === "week" &&
       qa(weekCard,".history-column").length === 7);
@@ -1356,7 +1391,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     check("W standalone deletion uses shared service and refreshes", wsCalls[wsCalls.length - 2].service === "delete_session" && wsCalls[wsCalls.length - 2].service_data.session_id === "widget-charge" && !q(selectedWidget,".history-list details"));
     for (const [period, count] of [["year", 12], ["total", 14]]) {
       // An old `months` key still loads, it just has nothing left to shape.
-      const chart = await standalone("ems-home-history-chart", {period, months: 6}); widgets.push(chart);
+      const chart = await standalone("ems-home-history-chart", {period, months: 6, window: "calendar"}); widgets.push(chart);
       check(`W ${period} requests matching backend buckets`,
         wsCalls[wsCalls.length - 1].service_data.period === period && !("months" in wsCalls[wsCalls.length - 1].service_data));
       check(`W ${period} renders exact bar count`, qa(chart,".history-column").length === count);
@@ -1377,10 +1412,97 @@ customElements.whenDefined("ems-home-card").then(async () => {
         chart.getCardSize() === Math.ceil(chart.getBoundingClientRect().height / 50) && chart.getCardSize() >= 3,
         `height=${chart.getBoundingClientRect().height}, size=${chart.getCardSize()}`);
     }
+    // ── Rolling window: the default since 1.4.2 ─────────────────────────────
+    {
+      const de = (value, digits) => value.toLocaleString("de-DE", {minimumFractionDigits: digits, maximumFractionDigits: digits});
+      const savedRecords = records;
+      records = ["SEAT Leon", "Mercedes"].map((vehicle, n) => ({id: `roll-${n}`, started_at: timestamp, ended_at: timestamp,
+        last_flow_at: timestamp, energy_wh: 10000, grid_wh: 4000, duration_s: 3600, cost: 2, saved: 1.5, vehicle, flags: []}));
+      let releaseRolling;
+      pendingGet = new Promise(resolve => { releaseRolling = resolve; });
+      const rollCard = document.createElement("ems-home-history-card");
+      rollCard.setConfig({show_sessions: true});
+      document.body.appendChild(rollCard); rollCard.hass = historyHass();
+      await waitFor(() => rollCard._history?.loading);
+      check("R the figures wait for the window instead of showing the calendar month",
+        kpi(rollCard, "energy") === "–" && kpi(rollCard, "sessions") === "–");
+      const pending = pendingGet; pendingGet = null;
+      releaseRolling(await historyHass().callWS({...wsCalls[wsCalls.length - 1]}));
+      await pending; await ready(rollCard); widgets.push(rollCard);
+      const ask = wsCalls[wsCalls.length - 1].service_data;
+      check("R the card asks for the last 30 days without sensor bounds",
+        ask.period === "month" && ask.window === "rolling" && !("start" in ask) && !("end" in ask));
+      check("R the tabs name the windows",
+        ["week", "month", "year", "total"].map(p => q(rollCard, `[data-period="${p}"]`).textContent).join("|") ===
+        "7 Tage|30 Tage|12 Monate|Gesamt");
+      const cols = qa(rollCard, ".history-column");
+      check("R thirty days, today last and selected, nothing in the future",
+        cols.length === 30 && cols[29].hasAttribute("data-current") && cols[29].hasAttribute("data-selected") &&
+        !rollCard.shadowRoot.querySelector(".history-column[data-future]"));
+      const buckets = rollCard._history.buckets;
+      const energy = buckets.reduce((t, b) => t + b.energy_kwh, 0);
+      check("R the figures are the sum of the bars",
+        kpi(rollCard, "sessions") === "3" && kpi(rollCard, "energy") === de(energy, 1) &&
+        kpi(rollCard, "cost") === `${de(2 * 2.639, 2)} €` && kpi(rollCard, "saved") === `${de(0.677, 2)} €`,
+        `${kpi(rollCard, "sessions")} ${kpi(rollCard, "energy")} ${kpi(rollCard, "cost")} ${kpi(rollCard, "saved")}`);
+      check("R a charge without a price is named under the figures",
+        q(rollCard, "[data-kpi-note]").textContent.includes("Ø"));
+      check("R the caption names the window", q(rollCard, "figcaption").textContent === "Energie je Tag · letzte 30 Tage",
+        q(rollCard, "figcaption").textContent);
+      const exportRange = rollCard._history.exportRange();
+      check("R the export covers the window the server answered",
+        exportRange?.start === rollCard._history.windowData.range.start && exportRange?.end === rollCard._history.windowData.range.end);
+      check("R the list asks for the same window, not a calendar month", !("start" in ask));
+      q(rollCard, '[data-period="week"]').click(); await ready(rollCard);
+      check("R a week is seven days ending today, labelled by weekday",
+        wsCalls[wsCalls.length - 1].service_data.period === "week" && qa(rollCard, ".history-column").length === 7 &&
+        qa(rollCard, ".history-column")[6].hasAttribute("data-current") &&
+        qa(rollCard, ".history-column > span").every(span => /^\D+$/.test(span.textContent.trim())));
+      check("R the week caption", q(rollCard, "figcaption").textContent === "Energie je Tag · letzte 7 Tage");
+      q(rollCard, '[data-period="year"]').click(); await ready(rollCard);
+      check("R a year is twelve months ending this month",
+        qa(rollCard, ".history-column").length === 12 && qa(rollCard, ".history-column")[11].hasAttribute("data-current") &&
+        q(rollCard, "figcaption").textContent === "Energie je Monat · letzte 12 Monate");
+      q(rollCard, '[data-period="month"]').click(); await ready(rollCard);
+      const select = q(rollCard, "[data-vehicle]");
+      check("R the vehicle list comes from the window", [...select.options].some(o => o.value === "SEAT Leon"));
+      select.value = "SEAT Leon"; select.dispatchEvent(new Event("change")); await ready(rollCard);
+      const half = rollCard._history.buckets.reduce((t, b) => t + b.energy_kwh, 0);
+      check("R the vehicle filter changes figures and bars together",
+        wsCalls[wsCalls.length - 1].service_data.vehicle === "SEAT Leon" &&
+        Math.abs(half - energy / 2) < 0.001 && kpi(rollCard, "energy") === de(half, 1) &&
+        q(rollCard, "figcaption").textContent.endsWith("· SEAT Leon"));
+      check("R per car the saving is known in a rolling window", kpi(rollCard, "saved") !== "–" &&
+        !q(rollCard, "[data-kpi-note]").textContent.includes("je Fahrzeug"));
+      const rollTile = await standalone("ems-home-history-card", {period: "week", layout: "compact"}); widgets.push(rollTile);
+      check("R the tile names the window and its dates",
+        /^7 Tage · \d+\.\d+\.–\d+\.\d+\.$/.test(q(rollTile, ".hc-range").textContent), q(rollTile, ".hc-range").textContent);
+      const rollEn = await standalone("ems-home-history-chart", {}, historyHass("en-GB")); widgets.push(rollEn);
+      check("R English labels", q(rollEn, '[data-period="year"]').textContent === "12 months" &&
+        q(rollEn, "figcaption").textContent === "Energy per day · last 30 days", q(rollEn, "figcaption").textContent);
+      let badWindow = false;
+      try { document.createElement("ems-home-history-chart").setConfig({window: "sliding"}); } catch { badWindow = true; }
+      check("R an unknown window is rejected", badWindow);
+      const rollEditor = document.createElement("ems-home-history-card-editor");
+      rollEditor.setConfig({}); document.body.appendChild(rollEditor); rollEditor.hass = historyHass();
+      const windowField = rollEditor.shadowRoot.querySelector("ha-form").schema.find(f => f.name === "window");
+      check("R the editor offers the window with readable labels",
+        windowField?.selector?.select?.options?.map(o => o.value).join() === "rolling,calendar" &&
+        rollEditor._text("window") === "Zeitfenster" && rollEditor.shadowRoot.querySelector("ha-form").data.window === "rolling");
+      rollEditor.remove();
+      const mainRoll = makeCard(historyHass()); const beforeMain = wsCalls.length; await openHistory(mainRoll);
+      check("R the main card opens the rolling window by default",
+        wsCalls.slice(beforeMain).some(call => call.service_data?.window === "rolling") &&
+        q(mainRoll, '[data-period="month"]').textContent === "30 Tage");
+      mainRoll._history?.close(); mainRoll.remove();
+      let badMain = false;
+      try { document.createElement("ems-home-card").setConfig({type: "custom:ems-home-card", history: {window: "x"}}); } catch { badMain = true; }
+      check("R history.window is validated in the main card", badMain);      records = savedRecords;
+    }
     const mappedHass = historyHass();
     for (const entry of Object.values(mappedHass.entities)) { delete entry.translation_key; delete entry.unique_id; }
     const mapping = Object.fromEntries(["week","month","year","total"].map(p => [`history_${p}`,`sensor.renamed_${p}`]));
-    const mapped = await standalone("ems-home-history-card", {entities:mapping}, mappedHass); widgets.push(mapped);
+    const mapped = await standalone("ems-home-history-card", {entities:mapping, window:"calendar"}, mappedHass); widgets.push(mapped);
     check("W explicit entity mapping works without discovery suffixes", mapped._history.source.entryId === "entry-A" && kpi(mapped,"energy") === "250,0" && !mapped._history.error);
     for (const config of [{months:5},{months:25},{months:6.5},{period:"bad"}]) {
       let rejected = false;

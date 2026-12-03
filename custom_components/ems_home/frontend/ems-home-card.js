@@ -1,6 +1,6 @@
 /** Bundled, dependency-free eMS Home energy-flow card (plain web component). */
 
-const VERSION = "1.4.1";
+const VERSION = "1.4.2-beta.1";
 
 const DEFAULTS = {
   title: "eMS Home",
@@ -99,9 +99,13 @@ const STRINGS = {
       history_title: "Überschrift im Verlauf",
       history_title_helper: "Leer lassen für „Verlauf“.",
       history_period: "Startzeitraum",
+      history_window: "Zeitfenster",
+      history_window_helper: "Standard rollierend: immer ein volles Diagramm. Kalender passt zu den Zeitraum-Sensoren.",
+      history_window_rolling: "Rollierend (letzte 7/30 Tage, 12 Monate)",
+      history_window_calendar: "Kalender (diese Woche, dieser Monat, dieses Jahr)",
       history_metric: "Diagramm zeigt",
       history_vehicle: "Fahrzeug (Vorauswahl)",
-      history_vehicle_helper: "Wirkt auf Liste und Kennzahlen, nicht auf die Balken.",
+      history_vehicle_helper: "Wirkt auf Liste, Kennzahlen und Balken.",
       history_show_sessions: "Ladevorgänge auflisten",
       history_show_export: "CSV-Export anzeigen",
       history_energy: "Energie (kWh)",
@@ -204,9 +208,13 @@ const STRINGS = {
       history_title: "Title of the history",
       history_title_helper: "Leave empty for “History”.",
       history_period: "Initial period",
+      history_window: "Time window",
+      history_window_helper: "Rolling by default: always a full chart. Calendar matches the period sensors.",
+      history_window_rolling: "Rolling (last 7/30 days, 12 months)",
+      history_window_calendar: "Calendar (this week, this month, this year)",
       history_metric: "Chart shows",
       history_vehicle: "Vehicle (preset)",
-      history_vehicle_helper: "Affects the list and the KPIs, not the bars.",
+      history_vehicle_helper: "Affects the list, the figures and the bars.",
       history_show_sessions: "List charging sessions",
       history_show_export: "Show the CSV export",
       history_energy: "Energy (kWh)",
@@ -275,8 +283,9 @@ const HISTORY_PERIODS = ["week", "month", "year", "total"];
 const HISTORY_METRICS = ["energy", "cost"];
 // What the window opened by "Verlauf" starts with. Same keys as the history card;
 // the list stays on here because the window is the place to look at it.
-const HISTORY_DEFAULTS = { period: "month", metric: "energy", show_sessions: true, show_export: true };
-const HISTORY_KEYS = ["period", "metric", "title", "vehicle", "show_sessions", "show_export"];
+const HISTORY_DEFAULTS = { period: "month", window: "rolling", metric: "energy", show_sessions: true, show_export: true };
+const HISTORY_KEYS = ["period", "window", "metric", "title", "vehicle", "show_sessions", "show_export"];
+const HISTORY_WINDOWS = ["rolling", "calendar"];
 
 /** Validate the optional `history:` block; the same messages as the history card. */
 const historyConfig = (raw) => {
@@ -287,6 +296,7 @@ const historyConfig = (raw) => {
   const next = { ...HISTORY_DEFAULTS, ...raw };
   if (!HISTORY_PERIODS.includes(next.period)) throw new Error("history.period: week | month | year | total");
   if (!HISTORY_METRICS.includes(next.metric)) throw new Error("history.metric: energy | cost");
+  if (!HISTORY_WINDOWS.includes(next.window)) throw new Error("history.window: rolling | calendar");
   for (const key of ["title", "vehicle"]) {
     if (next[key] !== undefined && typeof next[key] !== "string") throw new Error(`history.${key}: string`);
   }
@@ -1563,6 +1573,7 @@ class EmsHomeCard extends HTMLElement {
       const options = this._historyOptions || historyConfig(undefined);
       this._history = new HistoryView(this, {
         period: options.period,
+        window: options.window,
         metric: options.metric,
         vehicle: options.vehicle?.trim() || "",
         // An empty title keeps the translated "Verlauf"; only a real text replaces it.
@@ -2093,6 +2104,8 @@ class EmsHomeCardEditor extends HTMLElement {
         schema: [
           { name: "period", label_key: "history_period", selector: { select: { mode: "dropdown",
             options: HISTORY_PERIODS.map((value) => ({ value, label: this._t(`period_${value}`) })) } } },
+          { name: "window", label_key: "history_window", selector: { select: { mode: "dropdown",
+            options: HISTORY_WINDOWS.map((value) => ({ value, label: this._t(`history_window_${value}`) })) } } },
           { name: "metric", label_key: "history_metric", selector: { select: { mode: "dropdown",
             options: HISTORY_METRICS.map((value) => ({ value, label: this._t(`history_${value}`) })) } } },
           { name: "title", label_key: "history_title", selector: { text: {} } },

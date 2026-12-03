@@ -181,12 +181,13 @@ show_history: true      # the History button
 Everything can also be set in the visual editor, which writes only what differs from
 the defaults into your YAML.
 
-The `history:` block sets how the History window opens. It takes the same six keys as
+The `history:` block sets how the History window opens. It takes the same seven keys as
 the standalone history card:
 
 ```yaml
 history:
   period: week          # week | month | year | total (default month)
+  window: calendar      # rolling (default) | calendar
   metric: cost          # energy (default) or cost
   title: Charging history   # any text; the default is translated
   vehicle: SEAT Leon    # preselect one car
@@ -368,22 +369,19 @@ A charge starts when the power stays above the minimum power for the minimum dur
 It ends when no power flows for the end-of-charge time, even if the car stays plugged
 in. All three numbers are options, because every household has a different noise floor.
 
-### One period for figures and bars
+### One window for figures and bars
 
-The figures above the chart and the bars below it always describe the same thing:
+The figures above the chart and the bars below it always describe the same time:
 
-- **Week** is Monday to Sunday, **month** the 1st to the last day, one bar per day.
-- **Year** is January to December, **total** every month since the first charge, one
-  bar per month.
-
-Early in a month most bars are still to come. Days after today stay empty and have no
-mark on the baseline, so a quiet day you lived through and a day that has not happened
-yet look different. Today is preselected.
+- By default the window **rolls**: the last 7 days, the last 30 days, the last 12
+  months, plus the total since the first charge. Today is always the right-most bar, so
+  the chart is full on any day of the month.
+- With `window: calendar` the card shows this week (Monday to Sunday), this month and
+  this year instead, exactly like the period sensors. Early in a month most bars are
+  then still to come; they stay empty without a baseline mark.
 
 A vehicle filter narrows everything: the list, the figures, the bars and the CSV export.
-
-Up to 1.4.0 the bars rolled over the last 7 or 30 days or 12 months and ignored the
-vehicle filter. Figures and bars could therefore disagree; that is gone.
+The period sensors are always calendar periods; only the card offers the rolling view.
 
 ### Seeing and correcting
 
@@ -395,6 +393,7 @@ set the keys you want:
 ```yaml
 type: custom:ems-home-history-card
 period: month        # week | month | year | total
+window: rolling      # rolling (default) | calendar
 metric: cost         # energy (default) or cost
 show_sessions: true  # the list is off by default here
 ```
@@ -590,8 +589,9 @@ one wallbox; `cleanup_exports` works on the shared folder and takes only `apply`
 `keep_hours`.
 
 `get_history` returns `sessions`, `count`, `months` and `buckets` (the chart data), plus
-the `offset` and `limit` it applied. With `period: week|month|year|total` the buckets cover
-that calendar period and follow `vehicle`, exactly like the card. Archived months appear in `months` as totals; their
+the `offset` and `limit` it applied. With `period: week|month|year|total` (and `window: rolling` for
+the last 7/30 days or 12 months) the buckets cover that window and follow `vehicle`, and
+`totals` sums the same window, exactly like the card. Archived months appear in `months` as totals; their
 individual charges are not in `sessions`.
 
 ### A few recipes
@@ -680,7 +680,7 @@ wallbox stops the current, not the integration.
 - **Guard.** An entity that, while on or unknown, tells the automatic to stay out.
 - **PV quota.** The minimum share of a hybrid charge that must come from the roof.
 - **KPI row.** The four numbers above the chart. They and the bars below cover the same
-  calendar period and the same car.
+  window (rolling or calendar) and the same car.
 
 ---
 

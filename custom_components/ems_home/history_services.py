@@ -94,9 +94,11 @@ GET_HISTORY_SCHEMA = vol.All(
             **_RANGE_FIELDS,
             vol.Optional("vehicle"): str,
             vol.Optional("months", default=12): vol.All(int, vol.Range(min=6, max=24)),
-            # The calendar period of the KPIs: when set, `buckets` cover exactly that
-            # period and follow the vehicle filter; resolution and days are ignored.
+            # When set, `buckets` and `totals` cover exactly that period and follow the
+            # vehicle filter; resolution and days are ignored. `window` says whether
+            # "week" means this calendar week or the last seven days (and so on).
             vol.Optional("period"): vol.In(("week", "month", "year", "total")),
+            vol.Optional("window", default="calendar"): vol.In(("calendar", "rolling")),
             # "day" gives short windows (a week, a month) instead of twelve months.
             vol.Optional("resolution", default="month"): vol.In(("month", "day")),
             vol.Optional("days", default=30): vol.All(int, vol.Range(min=1, max=92)),
@@ -260,6 +262,79 @@ def _first_month(sessions, archives):
         if started is not None:
             months.append(dt_util.as_local(started).strftime("%Y-%m"))
     return min(months) if months else None
+
+
+#: Rolling windows: days for a week and a month, months for a year.
+ROLLING_DAYS = {"week": 7, "month": 30}
+ROLLING_MONTHS = 12
+
+
+def _window_bounds(period, window, now):
+    """(start, end) of the period in local time; end is exclusive, total is unbounded."""
+    if period == "total":
+        return None, None
+    if window == "calendar":
+        return period_bounds(period, now)
+    tomorrow = dt_util.start_of_local_day(now.date() + timedelta(days=1))
+    if period in ROLLING_DAYS:
+        # Dates, not instants: seven local days stay seven days across a DST change.
+        return dt_util.start_of_local_day(now.date() - timedelta(days=ROLLING_DAYS[period] - 1)), tomorrow
+    month, _ = period_bounds("month", now)
+    assert month is not None
+    index = month.year * 12 + month.month - 1 - (ROLLING_MONTHS - 1)
+    first = month.replace(year=index // 12, month=index % 12 + 1)
+    _, upper = period_bounds("month", month)
+    return first, upper
+
+
+def _rolling(sessions, archives, period, vehicle=None):
+    """The last 7 or 30 days by day, the last 12 months by month, the total as ever.
+
+    The newest bucket holds today (or this month) and is marked ``current``; nothing
+    lies in the future, so every bar of the chart is a day that already happened.
+    """
+    if period == "total":
+        return _calendar(sessions, archives, "total", vehicle)
+    now = dt_util.now()
+    start, end = _window_bounds(period, "rolling", now)
+    assert start is not None and end is not None
+    sessions, archives = _for_vehicle(sessions, archives, vehicle)
+    archive = merge_archives(archives)
+    buckets = []
+    if period in ROLLING_DAYS:
+        for offset in range(ROLLING_DAYS[period] - 1, -1, -1):
+            day = now.date() - timedelta(days=offset)
+            lower = dt_util.start_of_local_day(day)
+            upper = dt_util.start_of_local_day(day + timedelta(days=1))
+            key = day.isoformat()
+            # A day never holds a whole archived month, so the archive stays out.
+            totals = summarise(sessions, lower, upper)
+            buckets.append({"day": key, **_bucket(key, totals),
+                            "current": offset == 0, "future": False})
+        return buckets
+    lower = start
+    while lower < end:
+        _, upper = period_bounds("month", lower)
+        assert upper is not None
+        key = lower.strftime("%Y-%m")
+        totals = summarise(sessions, lower, upper, archive=archive)
+        buckets.append({"month": key, **_bucket(key, totals),
+                        "current": upper >= end, "future": False})
+        lower = upper
+    return buckets
+
+
+def _window_totals(sessions, archives, period, window, vehicle=None):
+    """The figures above the chart, summed over exactly the chart's window."""
+    start, end = _window_bounds(period, window, dt_util.now())
+    vehicles = sorted(summarise(sessions, start, end, archive=merge_archives(archives))
+                      .get("by_vehicle", {}))
+    sessions, archives = _for_vehicle(sessions, archives, vehicle)
+    # Daily windows leave archived months out, exactly like their day buckets.
+    daily = window == "rolling" and period in ROLLING_DAYS
+    totals = summarise(sessions, start, end, archive=None if daily else merge_archives(archives))
+    totals.pop("by_vehicle", None)
+    return totals, vehicles, start, end
 
 
 def _calendar(sessions, archives, period, vehicle=None):
@@ -499,15 +574,32 @@ def async_register_history_services(hass: HomeAssistant) -> None:
         sessions = sessions_for(coordinators)
         archives = [c._history.archive for c in coordinators
                     if c._history is not None and c._history.enabled]
-        filtered = _filtered(sessions, call.data)
         limit, offset = call.data["limit"], call.data["offset"]
         months = _months(sessions, archives, call.data["months"])
-        if "period" in call.data:
-            buckets = _calendar(sessions, archives, call.data["period"], call.data.get("vehicle"))
+        period, window = call.data.get("period"), call.data["window"]
+        vehicle = call.data.get("vehicle")
+        extra = {}
+        query = call.data
+        if period is not None:
+            builder = _rolling if window == "rolling" else _calendar
+            buckets = builder(sessions, archives, period, vehicle)
+            totals, vehicles, start, end = _window_totals(sessions, archives, period, window, vehicle)
+            extra = {
+                "period": period,
+                "window": window,
+                "range": {"start": start.isoformat() if start else None,
+                          "end": end.isoformat() if end else None},
+                "totals": totals,
+                "vehicles": vehicles,
+            }
+            # Without explicit dates the list covers the same window as the chart.
+            if "start" not in call.data and "end" not in call.data and start is not None:
+                query = {**call.data, "start": dt_util.as_utc(start), "end": dt_util.as_utc(end)}
         elif call.data["resolution"] == "month":
             buckets = months
         else:
             buckets = _days(sessions, archives, call.data["days"])
+        filtered = _filtered(sessions, query)
         return {
             "sessions": deepcopy(filtered[offset : offset + limit]),
             "count": len(filtered),
@@ -515,6 +607,7 @@ def async_register_history_services(hass: HomeAssistant) -> None:
             "limit": limit,
             "months": months,
             "buckets": buckets,
+            **extra,
         }
 
     async def delete_session(call: ServiceCall):

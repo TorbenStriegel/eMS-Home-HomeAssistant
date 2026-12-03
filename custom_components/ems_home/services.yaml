@@ -113,7 +113,7 @@ get_history:
         text:
     period:
       name: Chart period
-      description: Draws the chart buckets for exactly this calendar period, like the period sensors. week and month = one bucket per day, year = January to December, total = every month since the first charge. The buckets follow the vehicle filter; bucket size and days are then ignored.
+      description: Draws the chart buckets for exactly this period and returns its totals and range. week and month = one bucket per day, year and total = one bucket per month. Buckets, totals and (without start/end) the session list follow the vehicle filter; bucket size and days are then ignored.
       selector:
         select:
           options:
@@ -121,6 +121,15 @@ get_history:
             - month
             - year
             - total
+    window:
+      name: Chart window
+      description: calendar = this week (Monday to Sunday), this month, this year, like the period sensors. rolling = the last 7 days, the last 30 days, the last 12 months. Only used with period.
+      default: calendar
+      selector:
+        select:
+          options:
+            - calendar
+            - rolling
     resolution:
       name: Chart bucket size
       description: month = calendar months for a yearly view; day = one bucket per day for a short window (a week, a month).
