@@ -91,6 +91,7 @@ from .history import (
 from .export import async_cleanup, async_register_export_view, registry
 from .history_services import HISTORY_SERVICES, async_register_history_services
 from .ems_home_api import EMSHomeHTTP
+from . import recorder_cleanup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -283,6 +284,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await _async_register_card(hass)
     _async_register_export_jobs(hass)
     _async_register_midnight_refresh(hass, entry, coordinator)
+    if getattr(hass, "loop", None) is not None:
+        # Older versions filled the database with diagnostic rows; offer to delete them.
+        entry.async_on_unload(
+            recorder_cleanup.async_schedule_check(hass, entry, coordinator)
+        )
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     @callback
@@ -299,6 +305,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Removing the integration deletes its charging history, as documented."""
+    if getattr(hass, "loop", None) is not None:
+        recorder_cleanup.async_remove_issue(hass, entry.entry_id)
     store = hass.data.get(DATA_HISTORY_STORES, {}).pop(entry.entry_id, None)
     if store is None:
         store = HistoryStore(

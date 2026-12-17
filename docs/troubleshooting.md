@@ -62,13 +62,31 @@ two live stream sensors and the wallbox's own session time to the charging energ
 sensor. They change with every live update, so leave it on only while troubleshooting.
 
 Versions before 1.4.2 wrote the stream counters on every update — about two rows per
-second for each live stream sensor, more than half of a 1.85 GB database in one report.
-To remove those rows once, run these actions under **Developer tools → Actions**.
-The entity ids depend on your device name and on the language Home Assistant had when
-the integration was set up: German installations have `…_livestream`, English ones
-`…_live_stream`. Copy the exact ids from the device page (the two *live stream* sensors
-under *Diagnostic*) – an id that does not exist is ignored without an error, and nothing
-is deleted.
+second for each live stream sensor, more than half of a 1.85 GB database in one report —
+and with two wallboxes every change of the serial number.
+
+**Since 1.4.2 the integration offers to remove those rows.** A few minutes after
+the start it checks the database; if the two live stream sensors and the wallbox serial
+number together still have 10,000 or more rows, **Settings → System → Repairs** shows
+*Old diagnostic data of … in the database*. The dialog names the entities and the number
+of rows; **Delete** removes the recorded history of exactly these three entities. Their
+current state, all measured values, the energy dashboard, the statistics and the
+charging history stay as they are. The deletion runs in the background, a notification
+says when it is done (3.7 million rows took about ten minutes on a mini PC).
+
+Tick **Shrink the database file afterwards** to free the disk space at once: Home
+Assistant then rewrites the database, which takes a few minutes and needs free disk
+space of about the database's size. Without it, the space is reused for new data and
+the file shrinks at Home Assistant's automatic monthly repack. Nothing is deleted
+without the click; ignore the repair and the rows age out after `purge_keep_days`
+(default 10 days). A current installation never reaches the threshold, and the check is
+skipped while **Verbose logging** is on.
+
+Without the repair (or for other entities), the same can be done by hand under
+**Developer tools → Actions**. Take the entity ids from the device page (the two *live
+stream* sensors under *Diagnostic*): they depend on the device name and on the language
+at setup (`…_livestream` in German, `…_live_stream` in English), and an id that does not
+exist is ignored without an error.
 
 ```yaml
 action: recorder.purge_entities
@@ -78,13 +96,14 @@ data:
     - binary_sensor.ems_home_wallbox_live_stream       # German: …_wallbox_livestream
 ```
 
+The recorder deletes in batches. Wait until the history of both sensors is empty before
+running the repack, otherwise it runs after the first batch and frees almost nothing:
+
 ```yaml
 action: recorder.purge
 data:
   repack: true
 ```
-
-`repack` rewrites the database file and needs free disk space of about its size.
 
 Do not exclude the grid energy import sensor from the recorder: the energy dashboard
 builds its statistics from it.

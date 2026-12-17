@@ -430,5 +430,31 @@
         "auto": "Automatic (recommended)"
       }
     }
+  },
+  "issues": {
+    "recorder_cleanup": {
+      "title": "Old diagnostic data of {device} in the database",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Delete old diagnostic data",
+            "description": "The database holds **{rows} entries** of these diagnostic entities of {device}:\n\n{entities}\n\nVersions before 1.4.2 stored the stream counters with every update, and with two wallboxes every change of the serial number. These entries are of no further use.\n\n**Delete** removes the recorded history of exactly these entities. Their current state, all measured values, the energy dashboard, the statistics and the charging history stay as they are. The deletion runs in the background and can take a few minutes on a large database.",
+            "data": {
+              "repack": "Shrink the database file afterwards"
+            },
+            "data_description": {
+              "repack": "Frees the disk space at once. Home Assistant rewrites the database for this: it takes a few minutes and needs free disk space of about the database's size. Without it, the space is reused for new data and freed at the next automatic repack (once a month)."
+            },
+            "submit": "Delete"
+          }
+        },
+        "abort": {
+          "nothing_to_clean": "The database holds no old entries of these entities any more. There is nothing to do."
+        },
+        "create_entry": {
+          "default": "The deletion is running in the background. A notification appears when it is done."
+        }
+      }
+    }
   }
 }

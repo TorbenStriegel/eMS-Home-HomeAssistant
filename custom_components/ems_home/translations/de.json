@@ -430,5 +430,31 @@
         "auto": "Automatisch (empfohlen)"
       }
     }
+  },
+  "issues": {
+    "recorder_cleanup": {
+      "title": "Alte Diagnosedaten von {device} in der Datenbank",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Alte Diagnosedaten löschen",
+            "description": "In der Datenbank liegen **{rows} Einträge** dieser Diagnose-Entitäten von {device}:\n\n{entities}\n\nVersionen vor 1.4.2 haben bei jeder Aktualisierung die Stream-Zähler gespeichert und mit zwei Wallboxen jeden Wechsel der Seriennummer. Diese Einträge haben keinen weiteren Nutzen.\n\n**Löschen** entfernt den gespeicherten Verlauf genau dieser Entitäten. Ihr aktueller Zustand, alle Messwerte, das Energie-Dashboard, die Statistiken und die Ladehistorie bleiben unverändert. Das Löschen läuft im Hintergrund und kann bei einer großen Datenbank einige Minuten dauern.",
+            "data": {
+              "repack": "Datenbankdatei danach verkleinern"
+            },
+            "data_description": {
+              "repack": "Gibt den Speicherplatz sofort frei. Home Assistant schreibt die Datenbank dafür einmal neu: Das dauert einige Minuten und braucht freien Speicher etwa in der Größe der Datenbank. Ohne Haken wird der Platz für neue Daten wiederverwendet und beim nächsten automatischen Verkleinern (einmal im Monat) freigegeben."
+            },
+            "submit": "Löschen"
+          }
+        },
+        "abort": {
+          "nothing_to_clean": "In der Datenbank liegen keine alten Einträge dieser Entitäten mehr. Es gibt nichts zu tun."
+        },
+        "create_entry": {
+          "default": "Das Löschen läuft im Hintergrund. Sobald es fertig ist, erscheint eine Benachrichtigung."
+        }
+      }
+    }
   }
 }
