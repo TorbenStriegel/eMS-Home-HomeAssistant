@@ -21,6 +21,16 @@ from .const import DATA_COORDINATOR, DOMAIN
 from .coordinator import EMSHomeCoordinator, EMSHomeData
 from .sensor import stream_alive
 
+#: Live stream attributes that change rarely – safe to record. The counters
+#: (frames, bytes, seconds) only appear with debug logging.
+STREAM_ATTRIBUTES = (
+    "connected",
+    "reconnects",
+    "undecodable_frames",
+    "last_error",
+    "last_error_at",
+)
+
 
 @dataclass(kw_only=True)
 class EMSBinarySensorDescription(BinarySensorEntityDescription):
@@ -150,4 +160,10 @@ class EMSBinarySensor(CoordinatorEntity[EMSHomeCoordinator], BinarySensorEntity)
             return {"raw_active": data.overload_raw}
         if stream is None:
             return None
-        return stream.stats.as_dict()
+        stats = stream.stats.as_dict()
+        if getattr(self.coordinator, "debug_logging", False):
+            return stats
+        # Frames, bytes and seconds change on every update, and every attribute
+        # change is a new row in the recorder database (~2 per second and sensor).
+        # They stay in the diagnostics download; debug logging adds them back here.
+        return {key: stats.get(key) for key in STREAM_ATTRIBUTES}

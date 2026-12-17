@@ -540,6 +540,11 @@ choice.
 Export files are capped by the folder budget (twenty files, 64 MiB). You do not have to
 clean them up.
 
+The recorder database is the other place that grows. The live values are written at most
+once per *live update interval* (default 5 s) and only when they change; the diagnostic
+stream sensors only when the connection changes. If an older version filled your database,
+[Database size](troubleshooting.md#database-size) shows how to clean it up once.
+
 ### A five-minute monthly check
 
 1. Open the card. Does the status line make sense, and does the number match the
@@ -645,10 +650,12 @@ mode entity; the integration exposes the same select the card uses.
 | Export produces no useful file | The range is empty (a valid file with a warning), the folder is full (an error), or a record was incomplete | Read `warnings` and `skipped`, run `cleanup_exports` |
 | An old month cannot be edited | It was archived | Nothing; the details are gone by design |
 | Charge mode changes by itself | Another automation writes the same select | Disable one of them |
+| Database grows fast | Verbose logging left on, or rows written by a version before 1.4.2 | Switch verbose logging off; [clean up once](troubleshooting.md#database-size) |
+| Wallbox serial number and status alternate | Several wallboxes on one eMS Home | Update to 1.4.2 or later; pick the box under **Configure → Wallbox** ([details](troubleshooting.md#more-than-one-wallbox)) |
 
 Logs: **Settings → System → Logs**, filter for `ems_home`. Verbose logging is an option;
 turn it on for a day when something is odd, then off again, because it writes a summary
-every minute.
+every minute and stores the stream counters in the database with every live update.
 
 ---
 

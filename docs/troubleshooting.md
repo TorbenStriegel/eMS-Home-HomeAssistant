@@ -9,6 +9,8 @@
 | `timeout` while polling | The eMS Home is a small embedded server. Raise **Request timeout** to 20 s and the poll interval to 30 s. |
 | Password rejected | Use the **Re-authenticate** flow. |
 | Values freeze | Check the `…live_stream` binary sensors and their `last_error` attribute. |
+| The database grows fast | See [Database size](#database-size). |
+| Serial number and status of the wallbox keep changing | Several wallboxes on one eMS Home – see [More than one wallbox](#more-than-one-wallbox). |
 
 ## Wallbox status values
 
@@ -39,15 +41,79 @@ Unknown meter registers are not dropped: they are logged once
 `smart_meter_unknown_registers` in the diagnostics. That is how new firmware
 registers get mapped.
 
+## Database size
+
+Home Assistant's recorder stores a row for every state or attribute change. The
+**poll interval has no effect on this**: the two live streams push on their own, the
+meter about five times per second and the wallbox about once per second, with or
+without a car.
+
+With the default settings (since 1.4.2):
+
+| What | How often it is written |
+|---|---|
+| Grid power, grid energy import and the other live sensors | at most once per **live update interval** (default 5 s), only when the value changed |
+| Wallbox status, plug state | when they change, at once |
+| Smart meter / wallbox live stream (diagnostic) | when the connection state, the reconnect count or the last error changes |
+| Charging energy, cost, saving | while a charge runs, once per poll (default 20 s) |
+
+Turning **Verbose logging** on adds the stream counters (frames, bytes, seconds) to the
+two live stream sensors and the wallbox's own session time to the charging energy
+sensor. They change with every live update, so leave it on only while troubleshooting.
+
+Versions before 1.4.2 wrote the stream counters on every update — about two rows per
+second for each live stream sensor, more than half of a 1.85 GB database in one report.
+To remove those rows once, run these actions under **Developer tools → Actions**
+(adjust the entity ids to your device name):
+
+```yaml
+action: recorder.purge_entities
+data:
+  entity_id:
+    - binary_sensor.ems_home_smart_meter_livestream
+    - binary_sensor.ems_home_wallbox_livestream
+```
+
+```yaml
+action: recorder.purge
+data:
+  repack: true
+```
+
+`repack` rewrites the database file and needs free disk space of about its size.
+
+Do not exclude the grid energy import sensor from the recorder: the energy dashboard
+builds its statistics from it.
+
+## More than one wallbox
+
+The eMS Home publishes every connected wallbox on the same live stream. The integration
+keeps **one device** and the wallbox entities follow **one box**:
+
+* With a single wallbox nothing changes and nothing has to be set.
+* With several, the first box that reports a serial number is chosen automatically (if
+  none does, the first box seen), and the choice is kept across restarts.
+* **Configure → Wallbox** lets you pick another box. The field only appears while the
+  integration sees more than one.
+* Frames of the other boxes are ignored for the entities and for the charge detection,
+  so status and serial number no longer alternate.
+* If the chosen box sends nothing for 5 minutes while another one does (replaced or
+  removed), the integration logs a warning and follows another box.
+* The charging power from the HTTP poll is what the eMS Home reports for the whole
+  installation, not for one box.
+
+Diagnostics list every box seen (`connection.wallboxes`) and how the choice was made
+(`connection.wallbox_selection`).
+
 ## About the streams
 
 Both streams authenticate with a first text frame (`Bearer <token>`) instead of
-the usual header, and the device pushes sparsely — the wallbox only sends when
-something changes. The client therefore:
+the usual header. The meter sends about five frames per second; the wallbox about one
+per second, with or without a car (measured on firmware 1.1.0). The client therefore:
 
 * sends keep-alive pings and answers the device's pings (otherwise the socket is
   dropped after ~60 s),
 * reassembles fragmented frames,
 * never loses bytes that arrive together with the handshake response,
-* gives up on a socket that stayed silent for 45 s (the wallbox stream waits 1800 s,
-  it only pushes when something changes) and reconnects with backoff.
+* gives up on a socket that stayed silent for 45 s (the wallbox stream waits 1800 s
+  to be safe) and reconnects with backoff.

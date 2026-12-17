@@ -27,9 +27,11 @@ detection*, *Notifications*, *Charging history*) keep the dialog short.
 |---|---|---|
 | Poll interval | Seconds between HTTP polls (the streams carry the live values), 3–600 | `20` |
 | Request timeout | Seconds per HTTP request, 3–60 | `10` |
+| Live update interval | Seconds between updates of the live values (grid power, meter reading, wallbox), 1–60. Every change is a row in the recorder database: `1` makes the card react faster and the database grow five times as fast. Plug-in, unplug and status changes always go out at once | `5` |
 | Smart-meter stream | Live push from the meter – off leaves only the poll | on |
 | Wallbox stream | Live push from the wallbox – off leaves only the poll | on |
-| Verbose logging (debug) | DEBUG level plus a stream summary on every third poll that succeeds (about once a minute at the default 20 s interval) (up/down, frames, reconnects, age of the last frame). Costs CPU and fills the log. | off |
+| Wallbox | Only shown when several wallboxes are connected to the eMS Home: the box the wallbox entities and the charge detection follow. *Automatic* takes the first box that reports a serial number. See [More than one wallbox](troubleshooting.md#more-than-one-wallbox) | Automatic |
+| Verbose logging (debug) | DEBUG level plus a stream summary on every third poll that succeeds (about once a minute at the default 20 s interval) (up/down, frames, reconnects, age of the last frame). Also stores the stream counters on the two live stream sensors and the wallbox's own session time on the charging energy sensor, which writes to the database every few seconds. Switch it off again after troubleshooting. | off |
 
 **Tariffs**
 

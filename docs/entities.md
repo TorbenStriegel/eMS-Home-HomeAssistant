@@ -39,6 +39,12 @@
 | Device status | sensor (diagnostic) | yes |
 | CPU, RAM, flash | sensor (diagnostic) | no |
 
+> The live sensors are updated at most once per **live update interval** (default
+> 5 s, see [Configuration](configuration.md)); plug-in, unplug and status changes go
+> out at once. The two *live stream* binary sensors carry `connected`, `reconnects`,
+> `undecodable_frames`, `last_error` and `last_error_at`; with verbose logging they also
+> carry the frame and byte counters. Why: [Database size](troubleshooting.md#database-size).
+>
 > Entities marked **no** are disabled by default; enable them in the entity
 > settings if you need them. *Grid power export* is the one that matters for the
 > automatic release: it is positive while exporting, which is what the release

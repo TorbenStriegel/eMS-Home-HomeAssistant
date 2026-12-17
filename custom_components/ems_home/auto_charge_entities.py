@@ -105,6 +105,11 @@ class AutoChargeStateSensor(_AutoEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = list(AUTO_CHARGE_STATES)
     _attr_icon = "mdi:car-clock"
+    # Live readings for the card's countdown and deficit. They change with every
+    # evaluation and say nothing later on, so the recorder does not keep them.
+    _unrecorded_attributes = frozenset(
+        {"surplus_w", "soc", "surplus_deficit_w", "hold_remaining_s", "next_transition_at"}
+    )
 
     def __init__(self, coordinator, controller, entry) -> None:
         super().__init__(coordinator, controller, entry, "auto_charge_state")

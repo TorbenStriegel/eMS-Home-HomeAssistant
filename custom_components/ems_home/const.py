@@ -103,6 +103,20 @@ DEFAULT_AUTO_NO_VEHICLE = "wait"
 CONF_DEBUG_LOGGING = "debug_logging"
 DEFAULT_DEBUG_LOGGING = False
 
+#: How often the live values (meter, wallbox) are handed to Home Assistant. Every
+#: update that changes a value is a row in the recorder database, so the default is
+#: a compromise: the card still feels live, the database grows a fifth as fast as at
+#: one second. Plug-in, unplug and status changes always go out at once.
+CONF_LIVE_UPDATE_INTERVAL = "live_update_interval"
+DEFAULT_LIVE_UPDATE_INTERVAL = 5  # seconds
+MIN_LIVE_UPDATE_INTERVAL = 1
+MAX_LIVE_UPDATE_INTERVAL = 60
+
+#: Which wallbox the wallbox entities follow when several publish on one eMS Home.
+#: "auto" or the uuid of one box.
+CONF_WALLBOX = "wallbox"
+WALLBOX_AUTO = "auto"
+
 DEFAULT_SCAN_INTERVAL = 20   # seconds – the streams carry the live values
 DEFAULT_TIMEOUT = 10         # seconds per HTTP request
 DEFAULT_MIN_CYCLE_POWER = 1.0    # kW – below this a charge does not count

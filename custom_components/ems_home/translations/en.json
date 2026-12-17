@@ -65,8 +65,10 @@
         "data": {
           "scan_interval": "Poll interval (seconds)",
           "timeout": "Request timeout (seconds)",
+          "live_update_interval": "Live update interval (seconds)",
           "enable_smart_meter_stream": "Smart meter live stream",
           "enable_evse_stream": "Wallbox live stream",
+          "wallbox": "Wallbox",
           "grid_price": "Grid price (€/kWh) – empty = no cost calculation",
           "pv_price": "Value of your own PV energy (€/kWh)",
           "pv_power_entity": "PV production (sensor, optional)",
@@ -180,13 +182,15 @@
         "data_description": {
           "scan_interval": "Seconds between HTTP polls (3–600 s, default: 20 s). Live streams update independently.",
           "timeout": "Time limit per HTTP request (3–60 s, default: 10 s).",
+          "live_update_interval": "How often the live values (grid power, meter reading, wallbox) are passed to Home Assistant (1–60 s, default: 5 s). Every change is stored in the database: shorter intervals make the card react faster but let the database grow faster. Plug-in, unplug and status changes are always sent at once.",
           "enable_smart_meter_stream": "Receive live smart-meter readings. Disabling this makes stream-dependent meter sensors unavailable.",
           "enable_evse_stream": "Receive live wallbox readings. Disabling this makes stream-dependent wallbox sensors unavailable.",
+          "wallbox": "Only shown when several wallboxes are connected to this eMS Home. The wallbox entities and the charge detection follow this box. Automatic: the first box that reports a serial number.",
           "pv_power_entity": "What your solar array produces right now, in W or kW – e.g. sensor.solar_power_total_w. Improves the grid/PV split.",
           "battery_power_entity": "What the battery delivers right now, in W or kW – e.g. sensor.battery_discharge_power_w. Positive while discharging; negative values (charging) are ignored.",
           "grid_price": "Prefilled with 0,35 €/kWh. Clear the field to switch the cost calculation off.",
           "pv_price": "0 = your own solar energy counts as free",
-          "debug_logging": "Writes the state of both streams on every third poll that succeeds (about once a minute at the default 20 s interval) and every detail it receives to the log. Useful when the connection drops, but costs CPU and fills the log. Default: off.",
+          "debug_logging": "Writes the state of both streams on every third poll that succeeds (about once a minute at the default 20 s interval) and every detail it receives to the log. Useful when the connection drops, but costs CPU and fills the log. Default: off. It also stores the stream counters on the two live stream sensors and the wallbox's own session time on the charging energy sensor. These change every few seconds and grow the database, so switch it off again after troubleshooting.",
           "vehicle_entity": "Sensor whose state is the car's name – e.g. sensor.current_charging_vehicle. Shown on the card and in notifications. A finished charge counts for the car that drew most of its energy, so a sensor that is wrong for a few seconds at plug-in or unplug does no harm."
         }
       }
@@ -417,6 +421,13 @@
     "switch": {
       "auto_charge_armed": {
         "name": "Automatic"
+      }
+    }
+  },
+  "selector": {
+    "wallbox": {
+      "options": {
+        "auto": "Automatic (recommended)"
       }
     }
   }

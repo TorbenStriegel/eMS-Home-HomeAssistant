@@ -626,13 +626,16 @@ class EMSHomeSensor(CoordinatorEntity[EMSHomeCoordinator], SensorEntity):
                 # The card prints this in the finished banner; empty when no
                 # vehicle sensor is configured.
                 "vehicle": data.vehicle_name,
+            }
+            if getattr(self.coordinator, "debug_logging", False):
                 # The wallbox counts session time itself (pauses included). The
                 # sensor reports the time power actually flowed, so the two differ
-                # when the charge was interrupted – this makes that visible.
-                "device_session_minutes": (
+                # when the charge was interrupted – this makes that visible. Debug
+                # only: the device counter ticks every few seconds while a car is
+                # plugged in, and each tick would be a new row in the database.
+                attributes["device_session_minutes"] = (
                     round(data.evse.session_duration / 60, 1) if data.evse else None
-                ),
-            }
+                )
             for key, value in (data.last_session or {}).items():
                 attributes[f"last_{key}"] = value
             # explicit: the card must be able to rely on these two keys

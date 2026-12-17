@@ -39,6 +39,8 @@ from .const import (
     CONF_MIN_CYCLE_POWER,
     CONF_MIN_CYCLE_SECONDS,
     CONF_DEBUG_LOGGING,
+    CONF_LIVE_UPDATE_INTERVAL,
+    CONF_WALLBOX,
     CONF_IDLE_END_SECONDS,
     CONF_NOISE_FLOOR,
     CONF_NOTIFY_ENABLED,
@@ -72,6 +74,7 @@ from .const import (
     CONF_PV_PRICE,
     DEFAULT_GRID_PRICE,
     DEFAULT_DEBUG_LOGGING,
+    DEFAULT_LIVE_UPDATE_INTERVAL,
     DEFAULT_MIN_CYCLE_POWER,
     DEFAULT_MIN_CYCLE_SECONDS,
     DEFAULT_IDLE_END_SECONDS,
@@ -85,9 +88,13 @@ from .const import (
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_TIMEOUT,
+    DATA_COORDINATOR,
     DOMAIN,
+    MAX_LIVE_UPDATE_INTERVAL,
     MAX_SCAN_INTERVAL,
+    MIN_LIVE_UPDATE_INTERVAL,
     MIN_SCAN_INTERVAL,
+    WALLBOX_AUTO,
 )
 from .ems_home_api import EMSHomeHTTP
 
@@ -314,6 +321,16 @@ class EMSHomeOptionsFlow(OptionsFlow):
                 CONF_NOISE_FLOOR: tuning.get(CONF_NOISE_FLOOR, DEFAULT_NOISE_FLOOR),
                 CONF_SCAN_INTERVAL: user_input[CONF_SCAN_INTERVAL],
                 CONF_TIMEOUT: user_input[CONF_TIMEOUT],
+                CONF_LIVE_UPDATE_INTERVAL: user_input.get(
+                    CONF_LIVE_UPDATE_INTERVAL,
+                    entry.options.get(
+                        CONF_LIVE_UPDATE_INTERVAL, DEFAULT_LIVE_UPDATE_INTERVAL
+                    ),
+                ),
+                # Hidden with a single wallbox: keep what was stored.
+                CONF_WALLBOX: user_input.get(CONF_WALLBOX)
+                or entry.options.get(CONF_WALLBOX)
+                or WALLBOX_AUTO,
                 CONF_ENABLE_SMART_METER: user_input.get(CONF_ENABLE_SMART_METER, True),
                 CONF_ENABLE_EVSE: user_input.get(CONF_ENABLE_EVSE, True),
                 CONF_DEBUG_LOGGING: user_input.get(
@@ -663,6 +680,55 @@ def own_export_sensor(entry: ConfigEntry, hass: Any = None) -> str | None:
         return None
 
 
+def wallbox_choices(entry: ConfigEntry, hass: Any = None) -> list[dict] | None:
+    """Choices for the wallbox dropdown, or None when there is nothing to choose.
+
+    Only an eMS Home with several wallboxes needs the field. The boxes come from the
+    running integration (they are only known from the live stream); a stored choice
+    is always offered, so the form still validates while that box is offline.
+    """
+    stored = entry.options.get(CONF_WALLBOX) or WALLBOX_AUTO
+    boxes: list[dict] = []
+    try:
+        coordinator = (hass.data.get(DOMAIN) or {}).get(entry.entry_id, {}).get(
+            DATA_COORDINATOR
+        )
+        if coordinator is not None:
+            boxes = list(coordinator.wallbox_diagnostics)
+    except Exception:  # noqa: BLE001 - no running entry only hides the field
+        boxes = []
+    if len(boxes) < 2 and stored == WALLBOX_AUTO:
+        return None
+    # The label of "auto" comes from the translations (selector.wallbox).
+    choices = [{"value": WALLBOX_AUTO, "label": "Automatic"}]
+    for box in boxes:
+        serial = box.get("serial")
+        label = f"SN {serial} · {box['uuid']}" if serial else str(box["uuid"])
+        choices.append({"value": str(box["uuid"]), "label": label})
+    if stored != WALLBOX_AUTO and stored not in {c["value"] for c in choices}:
+        choices.append({"value": stored, "label": stored})
+    return choices
+
+
+def _wallbox_field(entry: ConfigEntry, hass: Any = None) -> dict:
+    """The wallbox dropdown as a schema fragment – empty with a single wallbox."""
+    choices = wallbox_choices(entry, hass)
+    if choices is None:
+        return {}
+    return {
+        vol.Optional(
+            CONF_WALLBOX,
+            default=entry.options.get(CONF_WALLBOX) or WALLBOX_AUTO,
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=choices,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key="wallbox",
+            )
+        )
+    }
+
+
 def options_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
     """The options form – kept out of the flow so it can be unit-tested."""
     return vol.Schema(
@@ -681,6 +747,15 @@ def options_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
                 ),
             ): vol.All(int, vol.Range(min=3, max=60)),
             vol.Optional(
+                CONF_LIVE_UPDATE_INTERVAL,
+                default=entry.options.get(
+                    CONF_LIVE_UPDATE_INTERVAL, DEFAULT_LIVE_UPDATE_INTERVAL
+                ),
+            ): vol.All(
+                vol.Coerce(int),
+                vol.Range(min=MIN_LIVE_UPDATE_INTERVAL, max=MAX_LIVE_UPDATE_INTERVAL),
+            ),
+            vol.Optional(
                 CONF_ENABLE_SMART_METER,
                 default=entry.options.get(CONF_ENABLE_SMART_METER, True),
             ): bool,
@@ -688,6 +763,7 @@ def options_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
                 CONF_ENABLE_EVSE,
                 default=entry.options.get(CONF_ENABLE_EVSE, True),
             ): bool,
+            **_wallbox_field(entry, hass),
             vol.Optional(
                 CONF_DEBUG_LOGGING,
                 default=entry.options.get(

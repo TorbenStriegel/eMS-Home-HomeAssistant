@@ -31,6 +31,8 @@ from .const import (
     CONF_MIN_CYCLE_POWER,
     CONF_MIN_CYCLE_SECONDS,
     CONF_DEBUG_LOGGING,
+    CONF_LIVE_UPDATE_INTERVAL,
+    CONF_WALLBOX,
     CONF_NOISE_FLOOR,
     CONF_IDLE_END_SECONDS,
     CONF_NOTIFY_ENABLED,
@@ -50,6 +52,7 @@ from .const import (
     DEFAULT_IDLE_END_SECONDS,
     DEFAULT_NOTIFY_ON_START,
     DEFAULT_DEBUG_LOGGING,
+    DEFAULT_LIVE_UPDATE_INTERVAL,
     DEFAULT_MIN_CYCLE_POWER,
     DEFAULT_MIN_CYCLE_SECONDS,
     DEFAULT_NOISE_FLOOR,
@@ -235,6 +238,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         battery_power_entity=options.get(CONF_BATTERY_POWER_ENTITY) or None,
         grid_price=_price_option(options, CONF_GRID_PRICE, DEFAULT_GRID_PRICE),
         pv_price=_price_option(options, CONF_PV_PRICE, DEFAULT_PV_PRICE),
+        live_update_interval=_option_float(
+            options, CONF_LIVE_UPDATE_INTERVAL, DEFAULT_LIVE_UPDATE_INTERVAL
+        ),
+        wallbox=options.get(CONF_WALLBOX) or None,
     )
     await coordinator.async_load_session()
     await coordinator.async_config_entry_first_refresh()

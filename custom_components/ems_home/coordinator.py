@@ -11,9 +11,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DEFAULT_MIN_CYCLE_SECONDS, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import (
+    DEFAULT_LIVE_UPDATE_INTERVAL,
+    DEFAULT_MIN_CYCLE_SECONDS,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    MAX_LIVE_UPDATE_INTERVAL,
+    MIN_LIVE_UPDATE_INTERVAL,
+    WALLBOX_AUTO,
+)
 from .ems_home_api import ChargeMode, ChargeModeConfig, DeviceStatus, EMobilityState, PhaseValues
 from .ems_home_api import EMSHomeHTTP
 from . import notifications
@@ -33,6 +42,18 @@ def _utcnow() -> datetime:
 #: the same names they are read with.
 PV_QUOTA_KEY = "pv_quota_number"
 MIN_CHARGING_QUOTA_KEY = "min_charging_quota_number"
+
+
+@dataclass
+class WallboxSeen:
+    """One wallbox that published on the (wildcard) wallbox stream in this run."""
+
+    #: Position in order of first appearance – the automatic choice depends on it.
+    order: int
+    #: Last serial the box reported; the firmware sometimes sends an empty one.
+    serial: str = ""
+    last_seen: float = 0.0
+    status: int | None = None
 
 
 @dataclass
@@ -194,8 +215,17 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         notify_tag: str | None = None,
         notify_icon: str | None = None,
         history=None,
+        live_update_interval: float | None = None,
+        wallbox: str | None = None,
     ) -> None:
         self.debug_logging = debug_logging
+        if live_update_interval is not None:
+            self.LIVE_UPDATE_INTERVAL = min(
+                max(float(live_update_interval), float(MIN_LIVE_UPDATE_INTERVAL)),
+                float(MAX_LIVE_UPDATE_INTERVAL),
+            )
+        #: The wallbox the user picked in the options, None = automatic.
+        self.wallbox_option = wallbox if wallbox and wallbox != WALLBOX_AUTO else None
         self.notify_enabled = notify_enabled
         self.notify_service = notify_service
         self.notify_on_start = notify_on_start
@@ -259,7 +289,11 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
 
         self.smart_meter_ws: Optional[SmartMeterWebSocket] = None
         self.evse_ws: Optional[EVSEWebSocket] = None
-        self._known_wallboxes: set[str] = set()
+        #: Wallboxes seen on the stream in this run, by uuid.
+        self._wallboxes: dict[str, WallboxSeen] = {}
+        #: The automatic choice among several wallboxes, kept in the session store.
+        self._wallbox_pick: str | None = None
+        self._live_timer = None
 
         super().__init__(
             hass,
@@ -335,6 +369,9 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         history = getattr(self, "_history", None)
         if history is not None and not history.configured_enabled:
             self._pending_record = None
+        # Older files have no wallbox choice; anything but a uuid string is ignored.
+        pick = stored.get("wallbox_uuid")
+        self._wallbox_pick = pick if isinstance(pick, str) and pick else None
         if not self._session_ended:
             self._resume_cycle()
         self._reconcile_history()
@@ -372,6 +409,8 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
                 # Kept outside last_session: every key there becomes a sensor attribute.
                 "cycle": getattr(self, "_cycle", None),
                 "pending_record": getattr(self, "_pending_record", None),
+                # Several wallboxes: which one the entities follow after a restart.
+                "wallbox_uuid": getattr(self, "_wallbox_pick", None),
             },
             # Shorter than PERSIST_INTERVAL, otherwise the timer is restarted before
             # it fires and nothing is ever written during a charge.
@@ -553,6 +592,7 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         # Set before the clients stop: a task scheduled by the finishing cycle must
         # not lock the wallbox of an entry that is on its way out.
         self.unloading = True
+        self._cancel_live_update()
         for client in (self.smart_meter_ws, self.evse_ws):
             if client is not None:
                 await client.stop()
@@ -568,36 +608,190 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
     # Stream callbacks
     # ------------------------------------------------------------------
 
-    #: The meter pushes about five frames per second. Writing ~40 entity states
-    #: that often is pointless – the UI cannot show it and Home Assistant only
-    #: burns CPU on it.
-    UI_MIN_INTERVAL = 1.0
+    #: Default for the live update interval (option "live_update_interval").
+    LIVE_UPDATE_INTERVAL = float(DEFAULT_LIVE_UPDATE_INTERVAL)
+    #: The wallbox sends about once per second, with or without a car. A configured or
+    #: remembered box that stayed silent this long while another one publishes is gone.
+    WALLBOX_FALLBACK_SECONDS = 300.0
+
+    @callback
+    def _request_live_update(self, urgent: bool = False) -> None:
+        """Hand the live values to the entities, at most once per interval.
+
+        The meter pushes about five frames per second and the wallbox one. Every
+        entity update that changes a value is a row in the recorder database, so the
+        streams are throttled to the live update interval. The last frame of a window
+        is never lost: a trailing update follows at the end of it. Urgent changes
+        (plug-in, unplug, status) go out at once.
+        """
+        now = time.monotonic()
+        last = getattr(self, "_last_live_update", None)
+        if urgent or last is None or now - last >= self.LIVE_UPDATE_INTERVAL:
+            self._cancel_live_update()
+            self._last_live_update = now
+            self.async_update_listeners()
+            return
+        if getattr(self, "_live_timer", None) is not None:
+            return  # the trailing update of this window is already scheduled
+        hass = getattr(self, "hass", None)
+        if hass is None or getattr(self, "unloading", False):
+            return  # nothing may fire after the entry started to unload
+        self._live_timer = async_call_later(
+            hass, self.LIVE_UPDATE_INTERVAL - (now - last), self._async_live_update_due
+        )
+
+    @callback
+    def _async_live_update_due(self, _now=None) -> None:
+        self._live_timer = None
+        if getattr(self, "unloading", False):
+            return
+        self._last_live_update = time.monotonic()
+        self.async_update_listeners()
+
+    @callback
+    def _cancel_live_update(self) -> None:
+        timer = getattr(self, "_live_timer", None)
+        self._live_timer = None
+        if timer is not None:
+            timer()
 
     @callback
     def _on_smart_meter_reading(self, reading: SmartMeterReading) -> None:
+        # Stored on every frame: the session accounting reads the newest value.
         self._latest_smart_meter = reading
         if self.data is not None:
             self.data.smart_meter = reading
+        self._request_live_update()
 
+    # ------------------------------------------------------------------
+    # Several wallboxes on one stream
+    # ------------------------------------------------------------------
+
+    def _note_wallbox(self, reading: EVSEReading) -> bool:
+        """Remember the box of this frame; True when it was not seen before."""
+        boxes = self.__dict__.setdefault("_wallboxes", {})
         now = time.monotonic()
-        last = getattr(self, "_last_ui_update", 0.0)
-        if now - last >= self.UI_MIN_INTERVAL:
-            self._last_ui_update = now
-            self.async_update_listeners()
+        seen = boxes.get(reading.uuid)
+        new = seen is None
+        if new:
+            seen = boxes[reading.uuid] = WallboxSeen(order=len(boxes))
+            if getattr(self, "_first_evse_frame_at", None) is None:
+                self._first_evse_frame_at = now
+        if reading.evse_serial:
+            seen.serial = reading.evse_serial
+        elif seen.serial:
+            # The firmware sometimes sends an empty serial; it did not change.
+            reading.evse_serial = seen.serial
+        seen.last_seen = now
+        seen.status = reading.evse_status
+        return new
+
+    def _automatic_wallbox(self) -> str | None:
+        """The first box with a serial number, else the first box seen."""
+        boxes = sorted(self._wallboxes.items(), key=lambda item: item[1].order)
+        if not boxes:
+            return None
+        with_serial = [uuid for uuid, seen in boxes if seen.serial]
+        return with_serial[0] if with_serial else boxes[0][0]
+
+    def _wallbox_silent_too_long(self, wanted: str) -> bool:
+        """The wanted box never sent in this run while others did, for long enough."""
+        if wanted in self._wallboxes or not self._wallboxes:
+            return False
+        first = getattr(self, "_first_evse_frame_at", None)
+        return first is not None and time.monotonic() - first >= self.WALLBOX_FALLBACK_SECONDS
+
+    def _select_wallbox(self) -> str | None:
+        """Which wallbox the entities and the charge detection follow.
+
+        The stream subscribes with a wildcard, so every wallbox of the eMS Home
+        publishes on it. Exposing whichever frame came last made serial and status
+        alternate between the boxes (and mixed their plug state in the charge
+        cycle). One box is followed instead: the one picked in the options, else the
+        remembered automatic choice, else the first box that reports a serial number.
+        """
+        boxes = self.__dict__.setdefault("_wallboxes", {})
+        configured = getattr(self, "wallbox_option", None)
+        if configured:
+            if not self._wallbox_silent_too_long(configured):
+                self._wallbox_mode = "configured"
+                return configured
+            # Replaced or removed: follow another box for now, the option wins as
+            # soon as its box publishes again.
+            self._warn_wallbox_gone(configured)
+            self._wallbox_mode = "fallback"
+            return self._automatic_wallbox()
+
+        pick = getattr(self, "_wallbox_pick", None)
+        if pick and self._wallbox_silent_too_long(pick):
+            self._warn_wallbox_gone(pick)
+            pick = self._wallbox_pick = None
+            self._wallbox_fell_back = True
+            if len(boxes) < 2:
+                self._persist_session(force=True)
+        if pick:
+            self._wallbox_mode = (
+                "fallback" if getattr(self, "_wallbox_fell_back", False)
+                else getattr(self, "_wallbox_pick_origin", "persisted")
+            )
+            return pick
+        if len(boxes) < 2:
+            # One box: nothing to choose and nothing to remember, so a replaced
+            # wallbox is picked up at once.
+            self._wallbox_mode = (
+                "fallback" if getattr(self, "_wallbox_fell_back", False) else "single"
+            )
+            return next(iter(boxes), None)
+        self._wallbox_pick = self._automatic_wallbox()
+        self._wallbox_pick_origin = "automatic"
+        self._wallbox_mode = (
+            "fallback" if getattr(self, "_wallbox_fell_back", False) else "automatic"
+        )
+        self._persist_session(force=True)
+        return self._wallbox_pick
+
+    def _warn_wallbox_gone(self, uuid: str) -> None:
+        warned = self.__dict__.setdefault("_wallbox_gone_warned", set())
+        if uuid in warned:
+            return
+        warned.add(uuid)
+        _LOGGER.warning(
+            "Wallbox %s has not published for %d s while other wallboxes did – "
+            "following %s instead. Check Configure → Wallbox if it was replaced",
+            uuid,
+            int(self.WALLBOX_FALLBACK_SECONDS),
+            self._automatic_wallbox() or "none",
+        )
+
+    def _describe_wallbox(self, uuid: str) -> str:
+        seen = self._wallboxes.get(uuid)
+        serial = seen.serial if seen is not None else ""
+        return f"{uuid} (serial {serial})" if serial else f"{uuid} (no serial)"
 
     @callback
     def _on_evse_reading(self, reading: EVSEReading) -> None:
-        if reading.uuid and reading.uuid not in self._known_wallboxes:
-            self._known_wallboxes.add(reading.uuid)
-            if len(self._known_wallboxes) > 1:
-                # The subscription uses a wildcard, so a second wallbox pushes on
-                # the same stream and the entities would silently alternate.
-                _LOGGER.warning(
-                    "Multiple wallboxes are publishing on the live stream (%s). "
-                    "Only the most recent frame is exposed – the wallbox entities "
-                    "will alternate between devices.",
-                    ", ".join(sorted(self._known_wallboxes)),
-                )
+        new_box = self._note_wallbox(reading)
+        selected = self._select_wallbox()
+        if new_box and len(self._wallboxes) > 1:
+            boxes = sorted(self._wallboxes.items(), key=lambda item: item[1].order)
+            _LOGGER.warning(
+                "Several wallboxes publish on the live stream: %s. The wallbox entities "
+                "follow %s. Choose another one under Configure → Wallbox",
+                ", ".join(self._describe_wallbox(uuid) for uuid, _ in boxes),
+                selected,
+            )
+        if reading.uuid != selected:
+            return  # another wallbox: only remembered, never shown or tracked
+
+        previous = getattr(self, "_latest_evse", None)
+        urgent = (
+            previous is None
+            or previous.uuid != reading.uuid
+            or previous.evse_status != reading.evse_status
+            or previous.is_plugged != reading.is_plugged
+            or previous.evse_serial != reading.evse_serial
+            or previous.evse_error_code != reading.evse_error_code
+        )
         self._track_session_cycle(reading)
         self._latest_evse = reading
         if self.data is not None:
@@ -606,7 +800,26 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
             self.data.tracked_session_grid_wh = self._session_grid_wh
             self.data.tracked_session_seconds = self._session_seconds
             self.data.last_session = dict(self._last_session)
-        self.async_update_listeners()
+        self._request_live_update(urgent=urgent)
+
+    @property
+    def wallbox_diagnostics(self) -> list[dict]:
+        """Every wallbox seen on the stream, and which one is followed."""
+        now = time.monotonic()
+        selected = getattr(self, "_latest_evse", None)
+        selected_uuid = selected.uuid if selected is not None else None
+        return [
+            {
+                "uuid": uuid,
+                "serial": seen.serial or None,
+                "status": seen.status,
+                "seconds_since_last_frame": round(now - seen.last_seen, 1),
+                "selected": uuid == selected_uuid,
+            }
+            for uuid, seen in sorted(
+                getattr(self, "_wallboxes", {}).items(), key=lambda item: item[1].order
+            )
+        ]
 
     @property
     def stream_stats(self) -> dict[str, dict]:
@@ -737,8 +950,9 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
 
     #: A meter frame older than this is not used for the source split.
     METER_MAX_AGE = 60.0
-    #: The wallbox only pushes on change, so its frames are legitimately sparse –
-    #: a 60 s window made its sensors flap to unavailable between frames.
+    #: How long the wallbox values stay valid without a frame. The box sends about
+    #: once per second (measured with and without a car), but a 60 s window made its
+    #: sensors flap to unavailable around reconnects; 15 minutes is generous on purpose.
     EVSE_MAX_AGE = 900.0
     #: A charge only counts as a session above this power …
     MIN_CYCLE_POWER_KW = 1.0
@@ -1514,5 +1728,8 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
             "poll_interval": self.update_interval.total_seconds() if self.update_interval else None,
             "polls": self._poll_count,
             "streams": self.stream_stats,
+            "wallboxes": self.wallbox_diagnostics,
+            "wallbox_selection": getattr(self, "_wallbox_mode", None),
+            "live_update_interval": self.LIVE_UPDATE_INTERVAL,
             "last_update": time.time(),
         }
