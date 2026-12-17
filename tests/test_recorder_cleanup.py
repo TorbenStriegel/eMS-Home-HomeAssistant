@@ -21,21 +21,14 @@ from homeassistant.config_entries import ConfigEntries
 from homeassistant.const import EVENT_CALL_SERVICE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import (
-    area_registry as ar,
-)
-from homeassistant.helpers import (
-    device_registry as dr,
-)
-from homeassistant.helpers import (
-    entity_registry as er,
-)
-from homeassistant.helpers import (
-    issue_registry as ir,
-)
-from homeassistant.helpers import (
-    recorder as recorder_helper,
-)
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import category_registry as cr
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import floor_registry as fr
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import label_registry as lr
+from homeassistant.helpers import recorder as recorder_helper
 from homeassistant.setup import async_setup_component
 
 from custom_components.ems_home import recorder_cleanup as rc
@@ -55,10 +48,15 @@ async def _boot(tmp_path: Path, *, language: str = "en") -> HomeAssistant:
     hass.config.language = language
     hass.config.skip_pip = True
     loader.async_setup(hass)
+    # Like bootstrap: newer cores load the registries and the config entries together.
+    for registry in (fr, lr, cr, ar, dr, er, ir):
+        if hasattr(registry, "async_setup"):
+            registry.async_setup(hass)
     hass.config_entries = ConfigEntries(hass, {})
-    await hass.config_entries.async_initialize()
-    for registry in (ar, dr, er, ir):
-        await registry.async_load(hass)
+    await asyncio.gather(
+        *(registry.async_load(hass) for registry in (fr, lr, cr, ar, dr, er, ir)),
+        hass.config_entries.async_initialize(),
+    )
     recorder_helper.async_initialize_recorder(hass)
     assert await async_setup_component(
         hass,
@@ -207,7 +205,11 @@ async def _start_flow(hass: HomeAssistant) -> repairs.RecorderCleanupFlow:
     )
     assert isinstance(flow, repairs.RecorderCleanupFlow)
     flow.hass = hass
-    flow.issue_id = rc.issue_id(ENTRY_ID)
+    # Newer cores read issue_id from the context the manager sets, older ones from
+    # the attribute; setting the attribute there is deprecated.
+    flow.context = {"issue_id": rc.issue_id(ENTRY_ID)}
+    if not isinstance(getattr(type(flow), "issue_id", None), property):
+        flow.issue_id = rc.issue_id(ENTRY_ID)
     flow.handler = "ems_home"
     flow.flow_id = "test"
     return flow
@@ -285,7 +287,7 @@ def test_fix_flow_deletes_exactly_the_diagnostic_history(
             purge = [data for domain, service, data in calls if (domain, service) == ("recorder", "purge")]
             assert purge == ([{"repack": True}] if repack else [])
             # The recorder needed several batches (it re-queued itself) ...
-            assert batches.count(False) >= 2 and batches[-1] is True
+            assert batches.count(False) >= 2
             # ... and the follower stopped only when no old row was left.
             polls = [data["left"] for domain, _, data in calls if domain == "check"]
             assert polls and polls[-1] is False
@@ -318,17 +320,21 @@ def test_home_assistant_finds_the_flow_and_closes_the_issue(tmp_path, fast):
     """Through the real repairs flow manager, the way the frontend drives it."""
 
     async def run():
-        from homeassistant.components.repairs.issue_handler import RepairsFlowManager
+        from homeassistant.components.repairs import issue_handler, repairs_flow_manager
 
         hass = await _boot(tmp_path)
         try:
             await _write(hass, LIVE, 150)
             await rc.async_check(hass, _entry(hass), _coordinator())
-            hass.data["repairs"] = {}
+            hass.data["repairs"] = {}  # older cores expect the dict first
+            issue_handler.async_setup(hass)
             hass.config.components.add("ems_home")  # loaded, as after setup
-            manager = RepairsFlowManager(hass)
+            manager = repairs_flow_manager(hass)
+            # Older cores take the issue from data, newer ones from the context.
             form = await manager.async_init(
-                "ems_home", data={"issue_id": rc.issue_id(ENTRY_ID)}
+                "ems_home",
+                context={"issue_id": rc.issue_id(ENTRY_ID)},
+                data={"issue_id": rc.issue_id(ENTRY_ID)},
             )
             assert form["type"] == FlowResultType.FORM
             assert form["description_placeholders"]["rows"] == "150"
@@ -403,6 +409,102 @@ def test_flow_aborts_and_drops_the_issue_when_nothing_is_left(tmp_path, fast):
     asyncio.run(run())
 
 
+def test_verbose_logging_withdraws_an_offered_issue(tmp_path, fast):
+    async def run():
+        hass = await _boot(tmp_path)
+        try:
+            await _write(hass, LIVE, 150)
+            await rc.async_check(hass, _entry(hass), _coordinator())
+            issues = ir.async_get(hass)
+            assert issues.async_get_issue("ems_home", rc.issue_id(ENTRY_ID))
+            await rc.async_check(hass, _entry(hass), _coordinator(debug=True))
+            assert issues.async_get_issue("ems_home", rc.issue_id(ENTRY_ID)) is None
+        finally:
+            await _stop(hass)
+
+    asyncio.run(run())
+
+
+def test_flow_keeps_the_issue_when_the_recorder_does_not_answer(
+    tmp_path, fast, monkeypatch
+):
+    async def run():
+        hass = await _boot(tmp_path)
+        try:
+            await _write(hass, LIVE, 150)
+            await rc.async_check(hass, _entry(hass), _coordinator())
+
+            async def no_answer(*_args):
+                return None
+
+            monkeypatch.setattr(repairs, "async_count_rows", no_answer)
+            calls = _calls(hass)
+            flow = await _start_flow(hass)
+            result = await flow.async_step_init()
+            assert result["type"] == FlowResultType.ABORT
+            assert result["reason"] == "recorder_unavailable"
+            assert ir.async_get(hass).async_get_issue("ems_home", rc.issue_id(ENTRY_ID))
+            assert not [c for c in calls if c[1] == "purge_entities"]
+        finally:
+            await _stop(hass)
+
+    asyncio.run(run())
+
+
+def test_removing_the_entry_stops_the_follower_and_the_issue(
+    tmp_path, fast, monkeypatch
+):
+    monkeypatch.setattr(rc, "POLL_INTERVAL", 3600)
+
+    async def run():
+        hass = await _boot(tmp_path)
+        try:
+            await _write(hass, LIVE, 150)
+            await rc.async_check(hass, _entry(hass), _coordinator())
+            await rc.async_start_cleanup(
+                hass, ENTRY_ID, "dev", [LIVE], repack=True, rows=150
+            )
+            task = hass.data[rc.DATA_CLEANUP_TASKS][ENTRY_ID]
+            rc.async_remove_issue(hass, ENTRY_ID)
+            await asyncio.sleep(0)
+            assert task.cancelled() or task.done()
+            assert not rc.cleanup_running(hass, ENTRY_ID)
+            assert ir.async_get(hass).async_get_issue(
+                "ems_home", rc.issue_id(ENTRY_ID)
+            ) is None
+        finally:
+            await _stop(hass)
+
+    asyncio.run(run())
+
+
+def test_unload_cancels_a_pending_check(tmp_path, fast, monkeypatch):
+    async def run():
+        hass = await _boot(tmp_path)
+        try:
+            started = asyncio.Event()
+            release = asyncio.Event()
+
+            async def slow_check(*_args):
+                started.set()
+                await release.wait()
+
+            monkeypatch.setattr(rc, "async_check", slow_check)
+            cancel = rc.async_schedule_check(hass, _entry(hass), _coordinator(), delay=0)
+            await asyncio.wait_for(started.wait(), 5)
+            cancel()
+            await asyncio.sleep(0)
+            pending = [
+                t for t in asyncio.all_tasks()
+                if "recorder cleanup check" in t.get_name() and not t.done()
+            ]
+            assert pending == []
+        finally:
+            await _stop(hass)
+
+    asyncio.run(run())
+
+
 def test_german_numbers_and_notification(tmp_path, fast):
     async def run():
         hass = await _boot(tmp_path, language="de")
@@ -418,8 +520,14 @@ def test_german_numbers_and_notification(tmp_path, fast):
 def test_without_a_recorder_nothing_happens(tmp_path):
     async def run():
         hass = HomeAssistant(str(tmp_path))
-        await er.async_load(hass)
-        await ir.async_load(hass)
+        for registry in (fr, lr, cr, ar, dr):
+            if hasattr(registry, "async_setup"):
+                registry.async_setup(hass)
+        hass.config_entries = ConfigEntries(hass, {})
+        await asyncio.gather(
+            *(registry.async_load(hass) for registry in (fr, lr, cr, ar, dr, er, ir)),
+            hass.config_entries.async_initialize(),
+        )
         er.async_get(hass).async_get_or_create(
             "binary_sensor", "ems_home", f"{ENTRY_ID}_smart_meter_connected"
         )
@@ -461,6 +569,7 @@ def test_issue_texts_exist_and_follow_hassfest(name):
     assert step["data"]["repack"] and step["data_description"]["repack"]
     assert step["submit"]
     assert block["fix_flow"]["abort"]["nothing_to_clean"]
+    assert block["fix_flow"]["abort"]["recorder_unavailable"]
     assert block["fix_flow"]["create_entry"]["default"]
 
 

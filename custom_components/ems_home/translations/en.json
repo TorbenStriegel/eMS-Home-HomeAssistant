@@ -449,7 +449,8 @@
           }
         },
         "abort": {
-          "nothing_to_clean": "The database holds no old entries of these entities any more. There is nothing to do."
+          "nothing_to_clean": "The database holds no old entries of these entities any more. There is nothing to do.",
+          "recorder_unavailable": "The recorder does not answer right now. Try again in a few minutes."
         },
         "create_entry": {
           "default": "The deletion is running in the background. A notification appears when it is done."

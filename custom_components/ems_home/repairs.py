@@ -54,6 +54,9 @@ class RecorderCleanupFlow(RepairsFlow):
             return self.async_create_entry(data={})
 
         self._rows = await async_count_rows(self.hass, entity_ids)
+        if self._rows is None:
+            # The recorder is gone or does not answer; keep the issue for later.
+            return self.async_abort(reason="recorder_unavailable")
         if self._rows == 0:
             ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
             return self.async_abort(reason="nothing_to_clean")
@@ -68,7 +71,7 @@ class RecorderCleanupFlow(RepairsFlow):
             data_schema=vol.Schema({vol.Optional(CONF_REPACK, default=False): bool}),
             description_placeholders={
                 "device": entry.title,
-                "rows": format_rows(self.hass, self._rows) if self._rows is not None else "?",
+                "rows": format_rows(self.hass, self._rows),
                 "entities": "\n".join(names),
             },
         )

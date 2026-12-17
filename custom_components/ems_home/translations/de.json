@@ -449,7 +449,8 @@
           }
         },
         "abort": {
-          "nothing_to_clean": "In der Datenbank liegen keine alten Einträge dieser Entitäten mehr. Es gibt nichts zu tun."
+          "nothing_to_clean": "In der Datenbank liegen keine alten Einträge dieser Entitäten mehr. Es gibt nichts zu tun.",
+          "recorder_unavailable": "Der Recorder antwortet gerade nicht. Versuche es in ein paar Minuten noch einmal."
         },
         "create_entry": {
           "default": "Das Löschen läuft im Hintergrund. Sobald es fertig ist, erscheint eine Benachrichtigung."

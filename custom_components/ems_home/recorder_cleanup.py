@@ -174,16 +174,16 @@ def rows_before(session: Any, entity_ids: Iterable[str], timestamp: float) -> bo
 async def _async_query(
     hass: HomeAssistant, query: Callable[..., Any], *args: Any
 ) -> Any:
-    """Run a read-only query in the recorder; None if there is no usable recorder."""
-    try:
-        from homeassistant.helpers.recorder import (
-            async_wait_recorder,
-            get_instance,
-            session_scope,
-        )
+    """Run a read-only query in the recorder; None if there is no usable recorder.
 
-        if not await async_wait_recorder(hass):
-            return None
+    Uses only ``get_instance`` and ``session_scope`` from the recorder helper: both
+    exist from 2024.12 to 2026.12, while ``async_wait_recorder`` was removed on the way.
+    """
+    if "recorder" not in hass.config.components:
+        return None  # recorder switched off: nothing to clean up
+    try:
+        from homeassistant.helpers.recorder import get_instance, session_scope
+
         instance = get_instance(hass)
         if not await instance.async_db_ready:
             return None
@@ -193,9 +193,10 @@ async def _async_query(
                 return query(session, *args)
 
         return await instance.async_add_executor_job(_run)
-    # A cleanup hint must never break the setup or the flow.
+    # A cleanup hint must never break the setup or the flow, but a failing query
+    # must be visible: a silent one hid that the feature never ran.
     except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("Recorder query for the cleanup failed: %s", err)
+        _LOGGER.warning("Could not check the database for old diagnostic rows: %r", err)
         return None
 
 
@@ -223,6 +224,7 @@ async def async_check(hass: HomeAssistant, entry: Any, coordinator: Any) -> None
         return
     if getattr(coordinator, "debug_logging", False):
         # Verbose logging stores the counters on purpose; offer the cleanup after it.
+        ir.async_delete_issue(hass, DOMAIN, issue_id(entry.entry_id))
         return
     _LOGGER.info(
         "The database holds at least %s rows of the diagnostic entities %s; "
@@ -248,21 +250,42 @@ async def async_check(hass: HomeAssistant, entry: Any, coordinator: Any) -> None
 def async_schedule_check(
     hass: HomeAssistant, entry: Any, coordinator: Any, delay: float = CHECK_DELAY
 ) -> Callable[[], None]:
-    """Run the check once, ``delay`` seconds from now; returns the cancel handle."""
+    """Run the check once, ``delay`` seconds from now.
+
+    The returned handle cancels the timer, or the check if it is already running.
+    """
+    running: list[asyncio.Task] = []
 
     @callback
     def _run(_now: Any) -> None:
-        hass.async_create_background_task(
-            async_check(hass, entry, coordinator),
-            f"{DOMAIN} recorder cleanup check {entry.entry_id}",
+        running.append(
+            hass.async_create_background_task(
+                async_check(hass, entry, coordinator),
+                f"{DOMAIN} recorder cleanup check {entry.entry_id}",
+            )
         )
 
-    return async_call_later(hass, delay, _run)
+    cancel_timer = async_call_later(hass, delay, _run)
+
+    @callback
+    def _cancel() -> None:
+        cancel_timer()
+        for task in running:
+            task.cancel()
+
+    return _cancel
 
 
 @callback
 def async_remove_issue(hass: HomeAssistant, entry_id: str) -> None:
-    """The entry is gone; so is its issue."""
+    """The entry is gone; so are its issue and a cleanup that is still followed.
+
+    A reload keeps the follower: the recorder keeps deleting either way, and the
+    repack and the notification still belong to the click.
+    """
+    task = hass.data.get(DATA_CLEANUP_TASKS, {}).pop(entry_id, None)
+    if task is not None and not task.done():
+        task.cancel()
     try:
         ir.async_delete_issue(hass, DOMAIN, issue_id(entry_id))
     except KeyError:
