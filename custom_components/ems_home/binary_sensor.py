@@ -19,7 +19,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .auto_charge_entities import async_setup_problem
 from .const import DATA_COORDINATOR, DOMAIN
 from .coordinator import EMSHomeCoordinator, EMSHomeData
-from .sensor import stream_alive
+from .sensor import stream_alive, wallbox_fresh
 
 #: Live stream attributes that change rarely – safe to record. The counters
 #: (frames, bytes, seconds) only appear with debug logging.
@@ -126,7 +126,9 @@ class EMSBinarySensor(CoordinatorEntity[EMSHomeCoordinator], BinarySensorEntity)
             ws = self.coordinator.evse_ws
             if ws is None:
                 return False
-            return stream_alive(ws.stats, self.coordinator.EVSE_MAX_AGE)
+            return stream_alive(ws.stats, self.coordinator.EVSE_MAX_AGE) and wallbox_fresh(
+                self.coordinator
+            )
         return True
 
     @property

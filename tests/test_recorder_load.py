@@ -504,6 +504,90 @@ def test_a_replaced_single_wallbox_is_picked_up_at_once(clock):
     assert restarted.tracked == ["new"]
 
 
+def test_a_frame_without_wallbox_id_does_not_make_a_second_box(clock):
+    """Review F1: one uuid-less frame latched a single-box install into "several"."""
+    c = coordinator(clock)
+    for _ in range(5):
+        c._on_evse_reading(evse("abc", "1"))
+    c._on_evse_reading(evse("", "", status=99))
+    c._on_evse_reading(evse("abc", "1"))
+    assert list(c._wallboxes) == ["abc"]
+    assert c._wallbox_mode == "single"
+    assert c.persisted == []
+    assert c.tracked == ["abc"] * 6
+    assert c._latest_evse.evse_status == 1
+    hass = SimpleNamespace(data={DOMAIN: {"e1": {DATA_COORDINATOR: c}}})
+    assert wallbox_choices(_entry(), hass) is None
+
+
+def test_firmware_without_wallbox_ids_still_works(clock):
+    c = coordinator(clock)
+    c._on_evse_reading(evse("", "1", status=1))
+    c._on_evse_reading(evse("", "1", status=2))
+    assert c.tracked == ["", ""]
+    assert c._latest_evse.evse_status == 2
+    assert not getattr(c, "_wallboxes", {})
+
+
+def test_a_followed_box_that_falls_silent_goes_unavailable(clock):
+    """Review F4: the other box keeps the stream alive; its age alone would keep a
+    dead wallbox's last values on screen. Not swapped for another box mid-run."""
+    c = coordinator(clock)
+    c.EVSE_MAX_AGE = 900.0
+    c._on_evse_reading(evse("a", "10398766"))
+    c._on_evse_reading(evse("b"))
+    assert c.wallbox_frames_fresh()
+    for _ in range(901):
+        clock.advance(1)
+        c._on_evse_reading(evse("b"))
+    assert not c.wallbox_frames_fresh()
+    assert set(c.tracked) == {"a"}  # b is still not shown
+    c._on_evse_reading(evse("a", "10398766"))
+    assert c.wallbox_frames_fresh()
+
+
+def test_a_single_box_is_judged_by_the_stream_alone(clock):
+    c = coordinator(clock)
+    c._on_evse_reading(evse("a"))
+    clock.advance(5000)
+    assert c.wallbox_frames_fresh()
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_wallbox_entities_follow_the_freshness_of_their_box(clock, fresh):
+    from custom_components.ems_home.sensor import SENSOR_DESCRIPTIONS, EMSHomeSensor
+
+    stats = StreamStats("Wallbox", connected=True, connected_since=clock.t)
+    stats.note_frame(100)
+    stats.note_decoded()
+    coord = SimpleNamespace(
+        client=SimpleNamespace(uses_https=False, host="127.0.0.1", port=80),
+        data=None,
+        last_update_success=True,
+        evse_ws=SimpleNamespace(stats=stats),
+        smart_meter_ws=SimpleNamespace(stats=stats),
+        EVSE_MAX_AGE=900.0,
+        METER_MAX_AGE=60.0,
+        wallbox_frames_fresh=lambda: fresh,
+    )
+    entry = SimpleNamespace(entry_id="t")
+    status = EMSHomeSensor(coord, entry, next(d for d in SENSOR_DESCRIPTIONS if d.key == "evse_status"))
+    grid = EMSHomeSensor(coord, entry, next(d for d in SENSOR_DESCRIPTIONS if d.key == "grid_power_total"))
+    plugged = EMSBinarySensor(coord, entry, next(d for d in BINARY_SENSOR_DESCRIPTIONS if d.key == "ev_plugged"))
+    assert status.available is fresh
+    assert plugged.available is fresh
+    assert grid.available is True  # the meter does not care about wallboxes
+
+
+def test_the_cleanup_example_names_both_spellings():
+    """Review F2: English installs have …_live_stream, German ones …_livestream."""
+    text = (COMPONENT.parents[1] / "docs" / "troubleshooting.md").read_text()
+    for name in ("smart_meter", "wallbox"):
+        assert f"{name}_live_stream" in text and f"{name}_livestream" in text
+    english = json.loads((COMPONENT / "translations" / "en.json").read_text())
+    assert english["entity"]["binary_sensor"]["smart_meter_connected"]["name"] == "Smart meter live stream"
+
+
 def test_diagnostics_list_every_wallbox(clock):
     c = coordinator(clock)
     c._on_evse_reading(evse("a", "10398766", status=1))

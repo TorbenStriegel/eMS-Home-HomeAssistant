@@ -54,6 +54,12 @@ def stream_alive(stats, max_age: float) -> bool:
     return age is not None and age <= max_age
 
 
+def wallbox_fresh(coordinator) -> bool:
+    """The followed wallbox still publishes (several boxes share one stream)."""
+    check = getattr(coordinator, "wallbox_frames_fresh", None)
+    return True if check is None else bool(check())
+
+
 @dataclass(kw_only=True)
 class EMSSensorEntityDescription(SensorEntityDescription):
     """Sensor description with a value extractor and stream dependency."""
@@ -595,7 +601,9 @@ class EMSHomeSensor(CoordinatorEntity[EMSHomeCoordinator], SensorEntity):
             if stream == "smart_meter"
             else self.coordinator.EVSE_MAX_AGE
         )
-        return stream_alive(ws.stats, max_age)
+        if not stream_alive(ws.stats, max_age):
+            return False
+        return stream == "smart_meter" or wallbox_fresh(self.coordinator)
 
     @property
     def extra_state_attributes(self) -> dict | None:

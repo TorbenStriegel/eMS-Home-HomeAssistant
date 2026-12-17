@@ -770,18 +770,25 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
 
     @callback
     def _on_evse_reading(self, reading: EVSEReading) -> None:
-        new_box = self._note_wallbox(reading)
-        selected = self._select_wallbox()
-        if new_box and len(self._wallboxes) > 1:
-            boxes = sorted(self._wallboxes.items(), key=lambda item: item[1].order)
-            _LOGGER.warning(
-                "Several wallboxes publish on the live stream: %s. The wallbox entities "
-                "follow %s. Choose another one under Configure → Wallbox",
-                ", ".join(self._describe_wallbox(uuid) for uuid, _ in boxes),
-                selected,
-            )
-        if reading.uuid != selected:
-            return  # another wallbox: only remembered, never shown or tracked
+        if not reading.uuid:
+            # A frame without a wallbox id cannot be attributed. Counting it as a box
+            # would turn a single wallbox into "several" for the rest of the run;
+            # it is only used while no box with an id has been seen at all.
+            if getattr(self, "_wallboxes", None):
+                return
+        else:
+            new_box = self._note_wallbox(reading)
+            selected = self._select_wallbox()
+            if new_box and len(self._wallboxes) > 1:
+                boxes = sorted(self._wallboxes.items(), key=lambda item: item[1].order)
+                _LOGGER.warning(
+                    "Several wallboxes publish on the live stream: %s. The wallbox "
+                    "entities follow %s. Choose another one under Configure → Wallbox",
+                    ", ".join(self._describe_wallbox(uuid) for uuid, _ in boxes),
+                    selected,
+                )
+            if reading.uuid != selected:
+                return  # another wallbox: only remembered, never shown or tracked
 
         previous = getattr(self, "_latest_evse", None)
         urgent = (
@@ -801,6 +808,20 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
             self.data.tracked_session_seconds = self._session_seconds
             self.data.last_session = dict(self._last_session)
         self._request_live_update(urgent=urgent)
+
+    def wallbox_frames_fresh(self) -> bool:
+        """False when several boxes publish and the followed one fell silent.
+
+        The other boxes keep the stream alive, so the stream's age alone would keep
+        the last values of a dead wallbox on screen. With one box the stream age is
+        the box's age and nothing extra is needed.
+        """
+        latest = getattr(self, "_latest_evse", None)
+        boxes = getattr(self, "_wallboxes", None) or {}
+        if latest is None or len(boxes) < 2:
+            return True
+        seen = boxes.get(latest.uuid)
+        return seen is None or time.monotonic() - seen.last_seen <= self.EVSE_MAX_AGE
 
     @property
     def wallbox_diagnostics(self) -> list[dict]:

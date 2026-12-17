@@ -63,15 +63,19 @@ sensor. They change with every live update, so leave it on only while troublesho
 
 Versions before 1.4.2 wrote the stream counters on every update — about two rows per
 second for each live stream sensor, more than half of a 1.85 GB database in one report.
-To remove those rows once, run these actions under **Developer tools → Actions**
-(adjust the entity ids to your device name):
+To remove those rows once, run these actions under **Developer tools → Actions**.
+The entity ids depend on your device name and on the language Home Assistant had when
+the integration was set up: German installations have `…_livestream`, English ones
+`…_live_stream`. Copy the exact ids from the device page (the two *live stream* sensors
+under *Diagnostic*) – an id that does not exist is ignored without an error, and nothing
+is deleted.
 
 ```yaml
 action: recorder.purge_entities
 data:
   entity_id:
-    - binary_sensor.ems_home_smart_meter_livestream
-    - binary_sensor.ems_home_wallbox_livestream
+    - binary_sensor.ems_home_smart_meter_live_stream   # German: …_smart_meter_livestream
+    - binary_sensor.ems_home_wallbox_live_stream       # German: …_wallbox_livestream
 ```
 
 ```yaml
@@ -97,8 +101,10 @@ keeps **one device** and the wallbox entities follow **one box**:
   integration sees more than one.
 * Frames of the other boxes are ignored for the entities and for the charge detection,
   so status and serial number no longer alternate.
-* If the chosen box sends nothing for 5 minutes while another one does (replaced or
-  removed), the integration logs a warning and follows another box.
+* If the chosen box does not publish within 5 minutes after a start while another one
+  does (replaced or removed), the integration logs a warning and follows another box.
+  A box that stops publishing while Home Assistant runs is not swapped for another:
+  its wallbox entities become `unavailable` after 15 minutes, as with a single box.
 * The charging power from the HTTP poll is what the eMS Home reports for the whole
   installation, not for one box.
 
