@@ -650,7 +650,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
         if (pendingGet) return await pendingGet;
         if (rejectGet) throw new Error("Mock load failure");
         const {vehicle, offset, limit} = message.service_data;
-        const selected = records.filter(record => !vehicle || record.vehicle === vehicle);
+        const selected = records.filter(record => vehicle === undefined || (vehicle ? record.vehicle === vehicle : !record.vehicle));
         const count = message.service_data.months || 12;
         const chartMonths = Array.from({length:count}, (_, n) => {
           const date = new Date(now.getFullYear(), now.getMonth() - count + 1 + n, 1);
@@ -732,7 +732,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
       };
       return h;
     };
-    const ready = c => waitFor(() => c._history && !c._history.loading);
+    const ready = c => waitFor(() => c._history && !c._history.loading && !c._history.turning);
     const openHistory = async c => {
       c.shadowRoot.querySelector("[data-history]").click();
       await ready(c);
@@ -740,6 +740,9 @@ customElements.whenDefined("ems-home-card").then(async () => {
     };
     const q = (c, selector) => c.shadowRoot.querySelector(selector);
     const qa = (c, selector) => [...c.shadowRoot.querySelectorAll(selector)];
+    const rows = c => qa(c, ".history-list [data-row]");
+    const pager = c => q(c, ".history-pager span")?.textContent;
+    const openList = c => { q(c,"[data-list-wrap]").open = true; c._history.renderList(); };
     const kpi = (c, name) => q(c, `[data-kpi="${name}"] b`)?.textContent;
     const h = historyHass();
     // The main card's history in the calendar window: figures from the period sensors.
@@ -754,14 +757,14 @@ customElements.whenDefined("ems-home-card").then(async () => {
     await waitFor(() => c._history?.loading);
     check("H four KPI tiles appear before service response", qa(c,".history-kpi").length === 4 && kpi(c,"sessions") === "25");
     check("H loading state appears", q(c,"[data-status]").textContent.includes("Lade Verlauf"));
-    releaseFirst({response:{sessions:records.slice(0,20),count:25,offset:0,limit:20,months}});
+    releaseFirst({response:{sessions:records.slice(0,5),count:25,offset:0,limit:5,months}});
     pendingGet = null;
     await ready(c);
     const view = c._history;
     check("H view stays inside the same shadow root and card", q(c,"ha-card > .history-view")?.getRootNode() === c.shadowRoot && q(c,"ha-card > .wrap").hidden);
     check("H opening makes exactly one response service call", wsCalls.length === 1 && wsCalls[0].type === "call_service" && wsCalls[0].return_response === true);
     check("H service scoped to selected config entry", wsCalls[0].service_data.entry_id === "entry-A");
-    check("H first page requests limit 20 and offset 0", wsCalls[0].service_data.limit === 20 && wsCalls[0].service_data.offset === 0);
+    check("H the first request asks for one page only", wsCalls[0].service_data.limit === 5 && wsCalls[0].service_data.offset === 0);
     check("H month bounds come from period sensor", wsCalls[0].service_data.start === h.states["sensor.renamed_month"].attributes.period_start && wsCalls[0].service_data.end === h.states["sensor.renamed_month"].attributes.period_end);
     check("H KPI energy and average from period sensor",
       kpi(c,"energy") === "250,0" && q(c,'[data-kpi="energy"]').textContent.includes("Energie (kWh)") &&
@@ -780,27 +783,41 @@ customElements.whenDefined("ems-home-card").then(async () => {
     check("H split buckets stack grid and PV", qa(c,".history-grid").length === 12 && qa(c,".history-pv")[11].style.height === "60%" && qa(c,".history-grid")[11].style.height === "40%");
     view.buckets = months; view.renderChart();
     // The ledger is a closed disclosure: nothing is rendered until it is opened.
-    check("H the ledger stays closed until opened", qa(c,".history-list details").length === 0 && q(c,"[data-list-wrap]").open === false);
-    q(c,"[data-list-wrap]").open = true; view.renderList();
-    check("H first page displays 20 sessions", qa(c,".history-list details").length === 20);
-    check("H row includes calendar time, car, energy, duration and stored cost",
-      ["heute um", "SEAT Leon", "10,0 kWh", "2:48 h", "2,00 €"]
-        .every(part => q(c,".history-list details summary").textContent.includes(part)));
-    check("H more button visible for an unfinished page", !q(c,"[data-more]").hidden);
-    const detail = q(c,".history-list details");
-    detail.querySelector("summary").click();
-    check("H tapping a row expands details", detail.open);
-    check("H details contain start/end, split, prices and mode transition", detail.textContent.includes("Start") && detail.textContent.includes("Ende") && detail.textContent.includes("4,0 kWh") && detail.textContent.includes("6,0 kWh") && detail.textContent.includes("0,35 €") && detail.textContent.includes("Netz → Hybrid"));
+    check("H the ledger stays closed until opened", rows(c).length === 0 && q(c,"[data-list-wrap]").open === false);
+    openList(c);
+    check("H the first page displays 5 sessions", rows(c).length === 5 && pager(c) === "1–5 von 25", pager(c));
+    check("H a row includes date, car, energy, duration and stored cost",
+      [new Date(timestamp).toLocaleDateString("de-DE", {day:"2-digit",month:"2-digit",year:"numeric"}), "SEAT Leon", "10,0", "2:48 h", "2,00 €"]
+        .every(part => rows(c)[0].textContent.includes(part)), rows(c)[0].textContent.replace(/\s+/g, " "));
+    check("H the table names its columns", qa(c,".history-table th").map(n => n.textContent).join("|") === "Start|Dauer|kWh|PV|Kosten");
+    check("H the first page cannot go back", q(c,'[data-focus="page_previous"]').getAttribute("aria-disabled") === "true"
+      && q(c,'[data-focus="page_next"]').getAttribute("aria-disabled") === "false");
+    q(c,".history-when").focus(); q(c,".history-when").click();
+    const detail = q(c,".history-detail");
+    check("H tapping a row expands details and keeps the focus", Boolean(detail) && q(c,".history-when").getAttribute("aria-expanded") === "true"
+      && c.shadowRoot.activeElement === q(c,".history-when"));
+    check("H details contain end, split, prices and mode transition", detail.textContent.includes("Ende") && detail.textContent.includes("4,0 kWh") && detail.textContent.includes("6,0 kWh") && detail.textContent.includes("0,35 €") && detail.textContent.includes("Netz → Hybrid"));
     check("H details show end reason and estimated", detail.textContent.includes("Fahrzeug getrennt") && detail.textContent.includes("geschätzt"));
     check("H details show all four flags", ["Datenlücke (310 s)","Neustart während des Ladens (2)","Modus geändert","Zeitangaben möglicherweise unzuverlässig"].every(t => detail.textContent.includes(t)));
-    q(c,"[data-more]").click(); await ready(c);
-    check("H more sends offset 20", wsCalls[wsCalls.length - 1].service_data.offset === 20);
-    q(c,"[data-list-wrap]").open = true; view.renderList();
-    check("H second page appends rather than replaces",
-      qa(c,".history-list details").length === 25 && q(c,".history-list details").dataset.id === "charge-0" &&
-      qa(c,".history-list details")[24].dataset.id === "charge-24");
-    check("H expanded details survive appending", q(c,".history-list details").open);
-    check("H no more button at end of history", q(c,"[data-more]").hidden);
+    const figures = q(c,".history-kpis").textContent, beforePage = wsCalls.length;
+    q(c,'[data-focus="page_next"]').focus(); q(c,'[data-focus="page_next"]').click();
+    check("H the old page stays while the next one loads", rows(c).length === 5 && q(c,".history-table").getAttribute("aria-busy") === "true");
+    await ready(c);
+    check("H the next page is one request with offset 5", wsCalls.length === beforePage + 1 && wsCalls[wsCalls.length - 1].service_data.offset === 5
+      && wsCalls[wsCalls.length - 1].service_data.limit === 5);
+    check("H the next page replaces the rows", rows(c).map(n => n.dataset.row).join() === "charge-5,charge-6,charge-7,charge-8,charge-9"
+      && pager(c) === "6–10 von 25" && !q(c,".history-detail"), pager(c));
+    check("H paging leaves the figures alone and keeps the focus", q(c,".history-kpis").textContent === figures
+      && c.shadowRoot.activeElement?.dataset.focus === "page_next");
+    for (let n = 0; n < 3; n++) { q(c,'[data-focus="page_next"]').click(); await ready(c); }
+    const beforeEnd = wsCalls.length;
+    q(c,'[data-focus="page_next"]').click();
+    check("H the last page stops there", pager(c) === "21–25 von 25" && wsCalls.length === beforeEnd, pager(c));
+    rejectGet = true; q(c,'[data-focus="page_previous"]').click(); await ready(c); rejectGet = false;
+    check("H a failed page says so and keeps the figures", Boolean(q(c,".history-list [role=alert]")?.textContent.includes("nicht geladen"))
+      && q(c,".history-kpis").textContent === figures);
+    q(c,".history-list [data-page]").click(); await ready(c);
+    check("H retrying loads the page that failed", pager(c) === "16–20 von 25", pager(c));
     const selected = q(c,"[data-vehicle]"); selected.value = "SEAT Leon"; selected.dispatchEvent(new Event("change")); await ready(c);
     check("H filter sends vehicle and resets offset", wsCalls[wsCalls.length - 1].service_data.vehicle === "SEAT Leon" && wsCalls[wsCalls.length - 1].service_data.offset === 0);
     check("H the bars follow the vehicle filter and the caption names the car",
@@ -811,9 +828,9 @@ customElements.whenDefined("ems-home-card").then(async () => {
       `${view.buckets?.[12]?.energy_kwh} | ${q(c,"figcaption").textContent}`);
     check("H vehicle filter uses scoped KPI attributes", kpi(c,"sessions") === "22" && kpi(c,"energy") === "220,0" && kpi(c,"cost") === "44,00 €");
     check("H absent per-vehicle savings stay unavailable", kpi(c,"saved") === "–" && q(c,"[data-kpi-note]").textContent.includes("nicht verfügbar"));
-    q(c,"[data-more]").click(); await ready(c);
-    q(c,"[data-list-wrap]").open = true; view.renderList();
-    check("H later vehicle pages keep filter and append", wsCalls[wsCalls.length - 1].service_data.vehicle === "SEAT Leon" && wsCalls[wsCalls.length - 1].service_data.offset === 20 && qa(c,".history-list details").length === 22 && !qa(c,".history-list details summary").some(n => n.textContent.includes("Other car")));
+    q(c,'[data-focus="page_next"]').click(); await ready(c);
+    check("H later vehicle pages keep the filter", wsCalls[wsCalls.length - 1].service_data.vehicle === "SEAT Leon" && wsCalls[wsCalls.length - 1].service_data.offset === 5 && pager(c) === "6–10 von 22", pager(c));
+    check("H with one car chosen the rows do not repeat its name", rows(c).length === 5 && !rows(c).some(n => n.textContent.includes("SEAT")));
     q(c,'[data-period="week"]').click(); await ready(c);
     check("H week switches sensor KPIs", kpi(c,"sessions") === "22" && q(c,'[data-period="week"]').getAttribute("aria-pressed") === "true");
     q(c,"[data-vehicle]").value = ""; q(c,"[data-vehicle]").dispatchEvent(new Event("change")); await ready(c);
@@ -822,12 +839,12 @@ customElements.whenDefined("ems-home-card").then(async () => {
     check("H year switches sensor KPIs", kpi(c,"sessions") === "40");
     q(c,'[data-period="total"]').click(); await ready(c);
     check("H total omits date bounds and switches KPIs", kpi(c,"sessions") === "50" && !('start' in wsCalls[wsCalls.length - 1].service_data) && !('end' in wsCalls[wsCalls.length - 1].service_data));
-    q(c,".history-list details summary").click();
+    q(c,".history-when").click();
     const beforeCancel = wsCalls.length;
     q(c,"[data-delete]").click();
-    check("H delete first asks inline, no service call", !q(c,".history-confirm").hidden && wsCalls.length === beforeCancel);
+    check("H delete first asks inline, no service call", Boolean(q(c,".history-confirm")) && wsCalls.length === beforeCancel);
     q(c,"[data-cancel]").click();
-    check("H cancelling deletion makes no service call", wsCalls.length === beforeCancel && q(c,".history-confirm").hidden);
+    check("H cancelling deletion makes no service call", wsCalls.length === beforeCancel && !q(c,".history-confirm") && Boolean(q(c,"[data-delete]")));
     q(c,"[data-delete]").click();
     let releaseDelete; pendingDelete = new Promise(resolve => { releaseDelete = resolve; });
     q(c,"[data-confirm]").click();
@@ -836,11 +853,11 @@ customElements.whenDefined("ems-home-card").then(async () => {
     await waitFor(() => !view.deleting && !view.loading);
     const deletion = wsCalls.find(call => call.service === "delete_session");
     check("H confirmed delete uses confirm true and exact session/entry", deletion?.service_data.confirm === true && deletion.service_data.session_id === "charge-0" && deletion.service_data.entry_id === "entry-A");
-    check("H successful deletion rereads and removes exact target", !records.some(r => r.id === "charge-0") && !qa(c,".history-list details").some(n => n.dataset.id === "charge-0") && wsCalls[wsCalls.length - 1].service === "get_history");
+    check("H successful deletion rereads and removes exact target", !records.some(r => r.id === "charge-0") && rows(c).length === 5 && !rows(c).some(n => n.dataset.row === "charge-0") && wsCalls[wsCalls.length - 1].service === "get_history");
     check("H selection reenabled after delete", !q(c,'[data-period="week"]').disabled);
-    rejectDelete = true; q(c,".history-list details summary").click(); q(c,"[data-delete]").click(); q(c,"[data-confirm]").click();
+    rejectDelete = true; q(c,".history-when").click(); q(c,"[data-delete]").click(); q(c,"[data-confirm]").click();
     await waitFor(() => !view.deleting);
-    check("H failed deletion preserves row and reports error", qa(c,".history-list details").some(n => n.dataset.id === "charge-1") && q(c,"[data-status]").textContent.includes("Löschen fehlgeschlagen"));
+    check("H failed deletion preserves row and reports error", rows(c).some(n => n.dataset.row === "charge-1") && q(c,"[data-status]").textContent.includes("Löschen fehlgeschlagen"));
     rejectDelete = false;
     const normalCalls = wsCalls.length;
     q(c,"[data-close]").click();
@@ -850,18 +867,20 @@ customElements.whenDefined("ems-home-card").then(async () => {
     const compact = makeCard(historyHass("en-GB")); compact.setConfig({layout:"compact", history:{window:"calendar"}});
     check("H compact header has translated History button", q(compact,"header [data-history]").textContent === "History");
     await openHistory(compact);
-    check("H English view is translated", q(compact,"h2").textContent === "History" && q(compact,'[data-period="week"]').textContent === "Week" && q(compact,"[data-more]").textContent === "Load more");
+    check("H English view is translated", q(compact,"h2").textContent === "History" && q(compact,'[data-period="week"]').textContent === "Week");
+    openList(compact);
+    check("H the English pager is translated", Boolean(pager(compact)?.startsWith("1–5 of ")) && q(compact,'[data-focus="page_next"]').getAttribute("aria-label") === "Older sessions", pager(compact));
     q(compact,"[data-close]").click();
     records = [records[0]];
     const singleH = historyHass();
     Object.values(singleH.states).forEach(state => { if (state.attributes.by_vehicle) delete state.attributes.by_vehicle; });
     const single = makeCard(singleH, {history:{window:"calendar"}}); await openHistory(single);
-    q(single,"[data-list-wrap]").open = true; single._history.renderList();
-    check("H single session renders with no more button", qa(single,".history-list details").length === 1 && q(single,"[data-more]").hidden);
+    openList(single);
+    check("H a single session needs no pager", rows(single).length === 1 && !q(single,".history-pager"));
     check("H absent by_vehicle hides vehicle filter", q(single,".history-filter").hidden);
     records = [];
     await single._history.load();
-    check("H empty history renders a useful hint", !q(single,".history-list details") && q(single,"[data-status]").textContent.includes("Noch keine"));
+    check("H empty history renders a useful hint", !rows(single).length && q(single,"[data-status]").textContent.includes("Noch keine"));
     singleH.states["sensor.renamed_month"].attributes.load_error = "bad_store";
     const beforeLoadError = wsCalls.length; single.hass = singleH;
     check("H load_error does not query and does not crash", q(single,"[data-status]").textContent.includes("Historienspeicher") && wsCalls.length === beforeLoadError && kpi(single,"cost") === "–");
@@ -878,15 +897,15 @@ customElements.whenDefined("ems-home-card").then(async () => {
     const oldLoad = single._history.load(); pendingGet = null;
     q(single,'[data-period="year"]').click(); await ready(single);
     releaseOld({response:{sessions:[{id:"stale"}], count:1, months}}); await oldLoad;
-    check("H stale responses cannot overwrite a newer period", !q(single,".history-list details") && single._history.period === "year");
+    check("H stale responses cannot overwrite a newer period", !rows(single).length && single._history.period === "year");
     // Live sensor changes invalidate pages and refresh data, without rebuilding details on every hass tick.
     records = [{id:"new-live",started_at:timestamp,ended_at:timestamp,last_flow_at:timestamp,energy_wh:1000,grid_wh:1000,duration_s:60,cost:null,flags:[],estimated:true}];
     singleH.states["sensor.renamed_year"].attributes.sessions++;
     single.hass = singleH; await ready(single);
-    q(single,"[data-list-wrap]").open = true; single._history.renderList();
-    check("H live history change refreshes list", q(single,".history-list details")?.dataset.id === "new-live");
-    const stableDetail = q(single,".history-list details"), beforeTick = wsCalls.length; single.hass = singleH;
-    check("H unchanged hass tick preserves details and makes no service call", q(single,".history-list details") === stableDetail && wsCalls.length === beforeTick);
+    openList(single);
+    check("H live history change refreshes list", rows(single)[0]?.dataset.row === "new-live");
+    const stableDetail = rows(single)[0], beforeTick = wsCalls.length; single.hass = singleH;
+    check("H unchanged hass tick preserves details and makes no service call", rows(single)[0] === stableDetail && wsCalls.length === beforeTick);
     const crossH = historyHass();
     const cross = makeCard(crossH, {history:{window:"calendar"}}); await openHistory(cross);
     const beforeCross = wsCalls.length;
@@ -922,13 +941,13 @@ customElements.whenDefined("ems-home-card").then(async () => {
     await openHistory(twoDevices);
     q(twoDevices,"[data-list-wrap]").open = true; twoDevices._history.renderList();
     check("H explicit entities plus entry_id resolve the modern registry",
-      wsCalls[wsCalls.length - 1].service_data.entry_id === "entry-A" && qa(twoDevices,".history-list details").length === 1);
+      wsCalls[wsCalls.length - 1].service_data.entry_id === "entry-A" && rows(twoDevices).length === 1);
     const escapedH = historyHass(); records[0].vehicle = '<img src=x onerror="window.historyXss=true">';
     const escaped = makeCard(escapedH, {history:{window:"calendar"}}); await openHistory(escaped);
     q(escaped,"[data-list-wrap]").open = true; escaped._history.renderList();
     check("H external vehicle text is escaped, never markup",
       !q(escaped,".history-list img") &&
-      q(escaped,".history-list details summary").textContent.includes("<img") &&
+      rows(escaped)[0].textContent.includes("<img") &&
       !window.historyXss);
     let releaseClosed; pendingGet = new Promise(resolve => { releaseClosed = resolve; });
     const closeLoad = escaped._history.load(); pendingGet = null; q(escaped,"[data-close]").click();
@@ -936,10 +955,14 @@ customElements.whenDefined("ems-home-card").then(async () => {
     check("H late response after closing cannot resurrect history", !q(escaped,".history-view") && !escaped._history);
     records = Array.from({length:503}, (_, n) => ({...records[0],id:`many-${n}`}));
     const many = makeCard(historyHass(), {history:{window:"calendar"}}); await openHistory(many);
-    for (let n = 0; n < 25; n++) { q(many,"[data-more]").click(); await ready(many); }
-    q(many,"[data-list-wrap]").open = true; many._history.renderList();
-    check("H many sessions paginate exactly without loss or duplication", qa(many,".history-list details").length === 503 && new Set(qa(many,".history-list details").map(n => n.dataset.id)).size === 503 && wsCalls[wsCalls.length - 1].service_data.offset === 500 && q(many,"[data-more]").hidden);
-    check("H large lists are height bounded", getComputedStyle(q(many,".history-list")).maxHeight === "540px");
+    openList(many);
+    const seen = new Set(rows(many).map(n => n.dataset.row));
+    for (let n = 0; n < 100; n++) { q(many,'[data-focus="page_next"]').click(); await ready(many); rows(many).forEach(n => seen.add(n.dataset.row)); }
+    check("H many sessions page exactly without loss or duplication", seen.size === 503 && rows(many).length === 3
+      && wsCalls[wsCalls.length - 1].service_data.offset === 500 && pager(many) === "501–503 von 503", `${seen.size} ${pager(many)}`);
+    records = records.slice(0, 500); // the page at offset 500 is empty now
+    await many._history.reload(); await ready(many);
+    check("H a page that became empty steps back to the last one", rows(many).length === 5 && pager(many) === "496–500 von 500", pager(many));
     // Import after the legacy lazy-load checks: these cards deliberately import HistoryView eagerly.
     await import("../custom_components/ems_home/frontend/ems-home-history-cards.js");
     const standalone = async (tag, config, hass = historyHass()) => {
@@ -997,7 +1020,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
       check(`W ${tag} type-only config renders in English`, q(english,"h2").textContent === (isChart ? "Charging summary" : "History") && q(english,'[data-period="week"]').textContent === "7 days");
       records = [];
       await widget._history.load();
-      check(`W ${tag} empty history does not crash`, q(widget,"[data-status]").textContent.includes("Noch keine") && !q(widget,".history-list details"));
+      check(`W ${tag} empty history does not crash`, q(widget,"[data-status]").textContent.includes("Noch keine") && !rows(widget).length);
       rejectGet = true; await widget._history.load(); rejectGet = false;
       check(`W ${tag} service error exposes retry`, q(widget,"[data-status]").textContent.includes("nicht geladen") && !q(widget,"[data-retry]").hidden);
       q(widget,"[data-retry]").click(); await ready(widget);
@@ -1019,7 +1042,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     widgets.push(tile);
     check("M compact renders the tile class", Boolean(tile.shadowRoot.querySelector(".history-view.history-compact")));
     check("M compact drops every control", [".history-periods", ".history-filter", "[data-close]", ".history-metrics",
-      "[data-step]", "[data-selection]", ".history-legend", "[data-list-wrap]", "[data-more]"]
+      "[data-step]", "[data-selection]", ".history-legend", "[data-list-wrap]"]
       .every(selector => !tile.shadowRoot.querySelector(selector)));
     check("M compact keeps exactly two KPIs", tile.shadowRoot.querySelectorAll(".history-kpi").length === 2 &&
       tile.shadowRoot.querySelector('[data-kpi="cost"]') && tile.shadowRoot.querySelector('[data-kpi="saved"]'));
@@ -1164,7 +1187,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     borrowHass.entities["sensor.silent_entry"] = {entity_id:"sensor.silent_entry", platform:"ems_home", device_id:"device-A"};
     const borrowCard = await standalone("ems-home-history-card", {entry_id:"entry-A"}, borrowHass); widgets.push(borrowCard);
     check("W entry without its own sensors refuses another device's history",
-      !q(borrowCard, ".history-list details") && q(borrowCard, "[data-status]").textContent.includes("nicht eindeutig"),
+      !rows(borrowCard).length && q(borrowCard, "[data-status]").textContent.includes("nicht eindeutig"),
       JSON.stringify(q(borrowCard, "[data-status]").textContent.slice(0, 80)));
     months[11].cost = 2; months[11].saved = 1.5;
     const metricCard = await standalone("ems-home-history-chart", {period:"month", window:"calendar"}); widgets.push(metricCard);
@@ -1323,7 +1346,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     widgets.push(listedChart);
     check("M show_sessions keeps the ledger closed until opened",
       Boolean(q(listedChart,".history-list-wrap")) && q(listedChart,".history-list-wrap").open === false &&
-      qa(listedChart,".history-list details").length === 0);
+      rows(listedChart).length === 0);
     check("E history editor is registered", Boolean(customElements.get("ems-home-history-card-editor")) && Boolean(customElements.get("ems-home-history-chart-editor")));
     const editor = document.createElement("ems-home-history-card-editor");
     editor.setConfig({period:"year"});
@@ -1333,7 +1356,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
     const form = editor.shadowRoot.querySelector("ha-form");
     check("E editor builds a form with labels", Boolean(form) && typeof form.computeLabel === "function" && form.schema.some(f => f.name === "layout"));
     check("E editor offers the export switch",
-      form.schema.some(f => f.name === "show_export"));
+      form.schema.find(f => f.type === "expandable")?.schema.some(f => f.name === "show_export"));
     const hint = editor.shadowRoot.querySelector(".export-hint");
     check("E the editor points at the export", Boolean(hint) && hint.textContent.includes("CSV") && hint.textContent.includes("Download"));
     form.dispatchEvent(new CustomEvent("value-changed", {detail:{value:{period:"total", months:6, title:"  ", layout:"compact"}}}));
@@ -1389,15 +1412,44 @@ customElements.whenDefined("ems-home-card").then(async () => {
       Boolean(listed.shadowRoot.querySelector(".history-list-wrap")) &&
       listed.shadowRoot.querySelector(".history-list-wrap").open === false);
     check("M the chart card asks for a full page when the ledger is on",
-      (await standalone("ems-home-history-chart", {period:"month", show_sessions:true}), wsCalls[wsCalls.length - 1].service_data.limit === 20));
+      (await standalone("ems-home-history-chart", {period:"month", show_sessions:true}), wsCalls[wsCalls.length - 1].service_data.limit === 5));
+    widgets.push(await standalone("ems-home-history-card", {show_sessions:true, page_size:2}));
+    check("M page_size decides how much is loaded", wsCalls[wsCalls.length - 1].service_data.limit === 2);
+    // The same switches as the card per car, in every card with a history.
+    {
+      const seen = (c, selector) => qa(c, selector).some(node => node.getClientRects().length > 0);
+      for (const tag of ["ems-home-history-card", "ems-home-history-chart"]) {
+        // The chart card has no period buttons of its own.
+        const parts = {...(tag.endsWith("chart") ? {} : {show_periods: "[data-period]"}), show_kpis: ".history-kpi", show_metric: "[data-metric]"};
+        for (const [part, selector] of Object.entries(parts)) {
+          const c = await standalone(tag, {[part]: false});
+          check(`M ${tag} ${part}: false hides only that part`, !seen(c, selector)
+            && Object.entries(parts).every(([name, other]) => name === part || seen(c, other)) && seen(c, ".history-column"));
+          c.remove();
+        }
+        const plain = await standalone(tag, {show_savings: false, metric: "cost"});
+        check(`M ${tag} without savings nothing mentions them`, qa(plain, ".history-kpi").length === 3 && !q(plain, ".history-avoided")
+          && !/gespart|Ersparnis|vermieden/i.test(q(plain, ".history-view").textContent + qa(plain, ".history-column").map(n => n.title).join()),
+          q(plain, ".history-view").textContent.replace(/\s+/g, " ").slice(0, 200));
+        plain.remove();
+      }
+      const noCars = await standalone("ems-home-history-card", {show_cars: false, vehicle: "SEAT Leon"});
+      check("M show_cars: false hides the choice and keeps the preset", !seen(noCars, "[data-vehicle]")
+        && wsCalls[wsCalls.length - 1].service_data.vehicle === "SEAT Leon");
+      noCars.remove();
+      const small = await standalone("ems-home-history-card", {layout: "compact", metric: "cost", show_savings: false});
+      check("M the tile without savings shows cost and energy", qa(small, ".history-kpi").length === 2 && Boolean(q(small, '[data-kpi="energy"]'))
+        && !q(small, ".history-avoided") && !q(small, ".history-chart").getAttribute("aria-label").includes("Ersparnis"), q(small, ".history-chart").getAttribute("aria-label"));
+      small.remove();
+    }
     // The ledger is a closed disclosure now: open it, render it, then the row.
     q(selectedWidget,".history-list-wrap").open = true;
     selectedWidget._history.renderList();
-    q(selectedWidget,".history-list details summary").click();
-    check("W standalone detail opens", q(selectedWidget,".history-list details").open);
+    q(selectedWidget,".history-when").click();
+    check("W standalone detail opens", Boolean(q(selectedWidget,".history-detail")));
     q(selectedWidget,"[data-delete]").click(); q(selectedWidget,"[data-confirm]").click();
     await waitFor(() => !selectedWidget._history.deleting && !selectedWidget._history.loading);
-    check("W standalone deletion uses shared service and refreshes", wsCalls[wsCalls.length - 2].service === "delete_session" && wsCalls[wsCalls.length - 2].service_data.session_id === "widget-charge" && !q(selectedWidget,".history-list details"));
+    check("W standalone deletion uses shared service and refreshes", wsCalls[wsCalls.length - 2].service === "delete_session" && wsCalls[wsCalls.length - 2].service_data.session_id === "widget-charge" && !rows(selectedWidget).length);
     for (const [period, count] of [["year", 12], ["total", 14]]) {
       // An old `months` key still loads, it just has nothing left to shape.
       const chart = await standalone("ems-home-history-chart", {period, months: 6, window: "calendar"}); widgets.push(chart);
@@ -1407,7 +1459,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
       check(`W ${period} caption matches window`,
         q(chart,"figcaption").textContent.includes(period === "year" ? String(now.getFullYear()) : "seit "),
         q(chart,"figcaption").textContent);
-      check(`W ${period} has no list or vehicle filter`, !q(chart,".history-list") && !q(chart,"[data-more]") && !q(chart,"[data-vehicle]"));
+      check(`W ${period} has no list or vehicle filter`, !q(chart,".history-list") && !q(chart,"[data-vehicle]"));
       chart.style.width = "240px";
       const tiles = qa(chart,".history-kpi");
       // A 240 px card is narrower than any phone: the KPI strip wraps to two columns
@@ -1559,8 +1611,13 @@ customElements.whenDefined("ems-home-card").then(async () => {
     check("HC history.metric starts on cost",
       tunedView.metric === "cost" && q(tuned, '[data-metric="cost"]')?.getAttribute("aria-pressed") === "true");
     check("HC history.title replaces the heading", q(tuned, ".history-view h2")?.textContent === "Ladeverlauf");
-    check("HC show_sessions: false drops the list", !q(tuned, "[data-list-wrap]") && !q(tuned, "[data-more]"));
+    check("HC show_sessions: false drops the list", !q(tuned, "[data-list-wrap]"));
     check("HC show_export: false drops the download", !q(tuned, "[data-export]"));
+    const slim = configured({history: {show_periods: false, show_savings: false, page_size: 3}});
+    await openHistory(slim);
+    check("HC the window knows the same switches and page size", !qa(slim, "[data-period]").some(node => node.getClientRects().length)
+      && qa(slim, ".history-kpi").length === 3 && wsCalls[wsCalls.length - 1].service_data.limit === 3);
+    slim.remove();
     tunedView.close();
     check("HC closing gives the card back", !tuned._history && !q(tuned, "ha-card > .wrap").hidden);
     tuned.remove();
@@ -1580,6 +1637,8 @@ customElements.whenDefined("ems-home-card").then(async () => {
       ["period", {period: "day"}, "history.period"],
       ["metric", {metric: "money"}, "history.metric"],
       ["show_sessions", {show_sessions: "yes"}, "history.show_sessions"],
+      ["show_savings", {show_savings: "yes"}, "history.show_savings"],
+      ["page_size", {page_size: 0}, "history.page_size"],
       ["block", ["week"], "history:"],
     ]) {
       let error = "";
@@ -1819,6 +1878,78 @@ customElements.whenDefined("ems-home-card").then(async () => {
         box.remove();
       }
 
+      // A tap on a car lists its charges in the window on screen, one page at a time.
+      const keep = records;
+      const charge = (id, vehicle) => ({id, started_at: timestamp, ended_at: timestamp, last_flow_at: timestamp, energy_wh: 28000,
+        grid_wh: 27000, duration_s: 9520, cost: 9.71, saved: 0.35, grid_price: .35, pv_price: 0, vehicle, flags: [], mode_start: "grid", mode_end: "grid"});
+      records = [...Array.from({length: 12}, (_, n) => charge(`m-${n}`, "Mercedes")), charge("f-0", "Fiat 500e"), charge("f-1", "Fiat 500e"),
+        charge("none-0", null)];
+      const head = (c, name) => qa(c, "[data-open-car]").find(node => node.querySelector(".cars-name").firstChild.textContent === name);
+      const carRowsOf = c => qa(c, ".cars-sessions [data-row]").map(node => node.dataset.row);
+      const last = () => wsCalls[wsCalls.length - 1].service_data;
+      const s = await carCard();
+      const beforeOpen = wsCalls.length;
+      check("V the cars start closed", !q(s, ".cars-sessions") && head(s, "Mercedes").getAttribute("aria-expanded") === "false");
+      head(s, "Mercedes").focus(); head(s, "Mercedes").click();
+      await ready(s);
+      check("V a tap lists one page of that car in the window on screen", wsCalls.length === beforeOpen + 1 && last().vehicle === "Mercedes"
+        && last().limit === 5 && last().offset === 0 && last().period === "month" && last().window === "rolling" && last().entry_id === "entry-A"
+        && carRowsOf(s).join() === "m-0,m-1,m-2,m-3,m-4" && pager(s) === "1–5 von 12", JSON.stringify(last()));
+      check("V the tapped car keeps the focus and reads as open", s.shadowRoot.activeElement === head(s, "Mercedes")
+        && head(s, "Mercedes").getAttribute("aria-expanded") === "true");
+      check("V the rows show duration, energy, PV share and cost", ["2:38 h", "28,0", "1,0", "9,71 €"].every(part => q(s, "[data-row]").textContent.includes(part))
+        && !q(s, "[data-row]").textContent.includes("Mercedes"), q(s, "[data-row]").textContent.replace(/\s+/g, " "));
+      const totals = q(s, ".history-kpis").textContent;
+      q(s, '[data-focus="page_next"]').click(); await ready(s);
+      q(s, '[data-focus="page_next"]').click(); await ready(s);
+      check("V paging reads the next charges and leaves the totals", carRowsOf(s).join() === "m-10,m-11" && pager(s) === "11–12 von 12"
+        && last().offset === 10 && q(s, ".history-kpis").textContent === totals, pager(s));
+      q(s, ".history-when").click();
+      check("V a charge opens its details", q(s, ".history-detail")?.textContent.includes("Netz → Netz"));
+      q(s, "[data-delete]").click(); q(s, "[data-confirm]").click();
+      await waitFor(() => !s._history.deleting && !s._history.loading && !s._history.turning);
+      check("V a deletion stays on the page and rereads the totals", carRowsOf(s).join() === "m-11" && pager(s) === "11–11 von 11"
+        && wsCalls.some(call => call.service === "delete_session" && call.service_data.session_id === "m-10"), `${carRowsOf(s)} ${pager(s)}`);
+      rejectDelete = true;
+      q(s, ".history-when").click(); q(s, "[data-delete]").click(); q(s, "[data-confirm]").click();
+      await waitFor(() => !s._history.deleting);
+      rejectDelete = false;
+      check("V a failed deletion is reported and the figures stay", q(s, "[data-status]").textContent.includes("Löschen fehlgeschlagen")
+        && kpi(s, "cost") === "188,00 €" && carRowsOf(s).join() === "m-11", q(s, "[data-status]").textContent);
+      head(s, "Fiat 500e").click(); await ready(s);
+      check("V only one car is open at a time", qa(s, ".cars-sessions").length === 1 && carRowsOf(s).join() === "f-0,f-1" && !q(s, ".history-pager"));
+      q(s, '[data-period="year"]').click();
+      check("V a new period never shows the old charges", !q(s, "[data-row]"));
+      await ready(s);
+      check("V the open car follows the period", last().period === "year" && last().vehicle === "Fiat 500e" && last().offset === 0 && carRowsOf(s).length === 2,
+        JSON.stringify(last()));
+      head(s, "Ohne Fahrzeug").click(); await ready(s);
+      check("V charges without a car are asked for by an empty name", last().vehicle === "" && carRowsOf(s).join() === "none-0", JSON.stringify(last()));
+      const beforeClose = wsCalls.length;
+      head(s, "Ohne Fahrzeug").click();
+      check("V a second tap closes without a request", !q(s, ".cars-sessions") && wsCalls.length === beforeClose);
+      s.remove();
+      const noList = await carCard({show_sessions: false});
+      check("V show_sessions: false makes the cars plain rows", qa(noList, "[data-open-car]").length === 0 && rowNames(noList).length === 4);
+      noList.remove();
+      const two = await carCard({page_size: 2});
+      head(two, "Mercedes").click(); await ready(two);
+      check("V page_size decides how much is loaded", last().limit === 2 && carRowsOf(two).length === 2);
+      two.remove();
+      for (const width of [280, 320, 390]) {
+        const c = await carCard();
+        c.style.display = "block"; c.style.width = `${width}px`;
+        head(c, "Mercedes").click(); await ready(c);
+        q(c, ".history-when").click(); q(c, "[data-delete]").click();
+        const card = q(c, "ha-card").getBoundingClientRect();
+        const wide = [...c.shadowRoot.querySelectorAll(".history-view *")].filter(node => node.getBoundingClientRect().right > card.right + 0.5);
+        const small = qa(c, "button:not([hidden])").filter(node => node.getClientRects().length && node.getBoundingClientRect().height < 44);
+        check(`V the open table fits ${width}px and every button is 44px high`, !wide.length && !small.length,
+          `${wide.map(node => node.className || node.tagName).join(",")} ${small.map(node => node.textContent)}`);
+        c.remove();
+      }
+      records = keep;
+
       const en = await carCard({}, "en-US");
       check("V English", q(en, "h2").textContent === "Charging cost per car" && detail(en) === "12 sessions · Ø 0.35 €/kWh · 16.00 € saved",
         detail(en));
@@ -1857,7 +1988,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
       check("V without savings kWh keeps the grid and PV split", q(plain, ".history-pv") !== null && visible(plain, ".history-legend span"));
       plain.remove();
       const bare = await carCard({show_periods: false, show_cars: false, show_kpis: false, show_savings: false, show_metric: false,
-        vehicles: ["Mercedes", "Fiat 500e"], period: "year"});
+        show_sessions: false, vehicles: ["Mercedes", "Fiat 500e"], period: "year"});
       check("V with everything off the list and its period remain", !qa(bare, "button").some(node => node.getClientRects().length)
         && rowNames(bare).join("|") === "Mercedes|Fiat 500e" && q(bare, "figcaption").textContent === "Kosten je Auto · letzte 12 Monate",
         q(bare, "figcaption").textContent);
@@ -1876,7 +2007,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
       }
 
       const bad = document.createElement("ems-home-vehicle-card");
-      for (const [name, config] of [["a text as vehicles", {vehicles: "Mercedes"}], ["a number as vehicle", {vehicles: [1]}], ["an unknown period", {period: "day"}], ["a text as switch", {show_kpis: "no"}]]) {
+      for (const [name, config] of [["a text as vehicles", {vehicles: "Mercedes"}], ["a number as vehicle", {vehicles: [1]}], ["an unknown period", {period: "day"}], ["a text as switch", {show_kpis: "no"}], ["a page size of 0", {page_size: 0}]]) {
         let message = "";
         try { bad.setConfig({type: "custom:ems-home-vehicle-card", ...config}); } catch (error) { message = error.message; }
         check(`V rejects ${name}`, message !== "", message);
@@ -1890,7 +2021,9 @@ customElements.whenDefined("ems-home-card").then(async () => {
       const field = form.schema.find(item => item.name === "vehicles");
       check("V the editor offers the stored cars as a multiple choice", field.selector.select.multiple === true
         && field.selector.select.options.map(option => option.value).join("|") === "Other car|SEAT Leon"
-        && form.schema.map(item => item.name).join("|") === "title|vehicles|period|window|metric|show_periods|show_cars|show_kpis|show_savings|show_metric|entry_id", form.schema.map(item => item.name).join("|"));
+        && form.schema.map(item => item.name).join("|") === "title|vehicles|period|window|metric||entry_id", form.schema.map(item => item.name).join("|"));
+      check("V the switches are one group with the list and its page size",
+        form.schema.find(item => item.type === "expandable").schema.map(item => item.name).join("|") === "show_periods|show_cars|show_kpis|show_savings|show_metric|show_sessions|page_size");
       check("V the editor shows the switches as on and labels them", form.data.show_kpis === true && form.data.show_savings === true
         && form.computeLabel({name: "show_savings"}) === "Ersparnis zeigen" && form.computeHelper({name: "show_periods"}) !== "");
       check("V the editor has no export hint", editor.shadowRoot.querySelector(".export-hint").hidden);
@@ -1900,6 +2033,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
       check("V the editor saves the cars", JSON.stringify(sent.vehicles) === '["Mercedes"]');
       form.dispatchEvent(new CustomEvent("value-changed", {detail: {value: {type: "custom:ems-home-vehicle-card", period: "month", vehicles: []}}}));
       check("V an emptied choice is removed", !("vehicles" in sent));
+      check("V the editor writes no defaults", !("period" in sent) && !("show_kpis" in sent) && !("page_size" in sent), JSON.stringify(sent));
       editor.remove();
       check("V the card is offered in the picker", window.customCards.some(card => card.type === "ems-home-vehicle-card"));
     }

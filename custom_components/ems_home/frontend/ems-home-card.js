@@ -1,6 +1,6 @@
 /** Bundled, dependency-free eMS Home energy-flow card (plain web component). */
 
-const VERSION = "1.5.0-beta.3";
+const VERSION = "1.5.0-beta.4";
 
 const DEFAULTS = {
   title: "eMS Home",
@@ -106,6 +106,13 @@ const STRINGS = {
       history_metric: "Diagramm zeigt",
       history_vehicle: "Fahrzeug (Vorauswahl)",
       history_vehicle_helper: "Wirkt auf Liste, Kennzahlen und Balken.",
+      history_show_periods: "Zeitraum-Tasten zeigen",
+      history_show_cars: "Autoauswahl zeigen",
+      history_show_kpis: "Kennzahlen zeigen",
+      history_show_savings: "Ersparnis zeigen",
+      history_show_metric: "Umschalter kWh/€ zeigen",
+      history_page_size: "Ladevorgänge je Seite",
+      history_page_size_helper: "So viele werden auf einmal geladen, der Rest per Blättern (1–50).",
       history_show_sessions: "Ladevorgänge auflisten",
       history_show_export: "CSV-Export anzeigen",
       history_energy: "Energie (kWh)",
@@ -215,6 +222,13 @@ const STRINGS = {
       history_metric: "Chart shows",
       history_vehicle: "Vehicle (preset)",
       history_vehicle_helper: "Affects the list, the figures and the bars.",
+      history_show_periods: "Show the period buttons",
+      history_show_cars: "Show the choice of cars",
+      history_show_kpis: "Show the key figures",
+      history_show_savings: "Show the savings",
+      history_show_metric: "Show the kWh/€ switch",
+      history_page_size: "Sessions per page",
+      history_page_size_helper: "This many are loaded at a time, the rest by paging (1–50).",
       history_show_sessions: "List charging sessions",
       history_show_export: "Show the CSV export",
       history_energy: "Energy (kWh)",
@@ -283,8 +297,10 @@ const HISTORY_PERIODS = ["week", "month", "year", "total"];
 const HISTORY_METRICS = ["energy", "cost"];
 // What the window opened by "Verlauf" starts with. Same keys as the history card;
 // the list stays on here because the window is the place to look at it.
-const HISTORY_DEFAULTS = { period: "month", window: "rolling", metric: "energy", show_sessions: true, show_export: true };
-const HISTORY_KEYS = ["period", "window", "metric", "title", "vehicle", "show_sessions", "show_export"];
+const HISTORY_SWITCHES = ["show_periods", "show_cars", "show_kpis", "show_savings", "show_metric", "show_sessions", "show_export"];
+const HISTORY_DEFAULTS = { period: "month", window: "rolling", metric: "energy",
+  ...Object.fromEntries(HISTORY_SWITCHES.map((key) => [key, true])), page_size: 5 };
+const HISTORY_KEYS = ["period", "window", "metric", "title", "vehicle", ...HISTORY_SWITCHES, "page_size"];
 const HISTORY_WINDOWS = ["rolling", "calendar"];
 
 /** Validate the optional `history:` block; the same messages as the history card. */
@@ -300,8 +316,11 @@ const historyConfig = (raw) => {
   for (const key of ["title", "vehicle"]) {
     if (next[key] !== undefined && typeof next[key] !== "string") throw new Error(`history.${key}: string`);
   }
-  for (const key of ["show_sessions", "show_export"]) {
+  for (const key of HISTORY_SWITCHES) {
     if (typeof next[key] !== "boolean") throw new Error(`history.${key}: true | false`);
+  }
+  if (!Number.isInteger(next.page_size) || next.page_size < 1 || next.page_size > 50) {
+    throw new Error("history.page_size: integer 1–50");
   }
   // Blank text is "not set": a filter named "   " would hide every charge.
   for (const key of ["title", "vehicle"]) {
@@ -1572,14 +1591,10 @@ class EmsHomeCard extends HTMLElement {
       if (!this.isConnected || generation !== this._historyGeneration) return;
       const options = this._historyOptions || historyConfig(undefined);
       this._history = new HistoryView(this, {
-        period: options.period,
-        window: options.window,
-        metric: options.metric,
+        ...options,
         vehicle: options.vehicle?.trim() || "",
         // An empty title keeps the translated "Verlauf"; only a real text replaces it.
         title: options.title?.trim() ? options.title : undefined,
-        showSessions: options.show_sessions,
-        showExport: options.show_export,
       });
       this._history.open();
     } catch {
@@ -2112,8 +2127,8 @@ class EmsHomeCardEditor extends HTMLElement {
           { name: "vehicle", label_key: "history_vehicle", selector: { select: { mode: "dropdown", custom_value: true,
             options: [{ value: "", label: this._t("history_all") },
                       ...this._vehicles().map((name) => ({ value: name, label: name }))] } } },
-          { name: "show_sessions", label_key: "history_show_sessions", selector: { boolean: {} } },
-          { name: "show_export", label_key: "history_show_export", selector: { boolean: {} } },
+          ...HISTORY_SWITCHES.map((name) => ({ name, label_key: `history_${name}`, selector: { boolean: {} } })),
+          { name: "page_size", label_key: "history_page_size", selector: { number: { min: 1, max: 50, step: 1, mode: "box" } } },
         ],
       }]),
       {

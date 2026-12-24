@@ -8,6 +8,7 @@ export const STRINGS = {
     chart_cost: "Kosten und Ersparnis je Monat · {range}",
     chart_days: "Energie je Tag · {range}",
     chart_cost_days: "Kosten und Ersparnis je Tag · {range}",
+    chart_paid: "Kosten je Monat · {range}", chart_paid_days: "Kosten je Tag · {range}",
     since: "seit {month}",
     paid: "Kosten", avoided: "Ersparnis", unknown: "unbekannt",
     no_sessions: "keine Ladevorgänge",
@@ -15,6 +16,7 @@ export const STRINGS = {
     stack_total: "zusammen",
     compact_summary: "{period}: Kosten {cost}, Ersparnis {saved}",
     compact_summary_energy: "{period}: {energy} kWh, {sessions} Vorgänge",
+    compact_summary_paid: "{period}: Kosten {cost}",
     sessions_title: "Ladevorgänge ({count})",
     selection_hint: "Tippe auf einen Balken für die genauen Werte.",
     selected: "ausgewählt", previous_day: "Vorheriger Tag", next_day: "Nächster Tag",
@@ -43,7 +45,10 @@ export const STRINGS = {
     empty: "Noch keine abgeschlossenen Ladevorgänge in dieser Auswahl.",
     loading: "Lade Verlauf …", error: "Verlauf konnte nicht geladen werden.", retry: "Erneut versuchen",
     load_error: "Der Historienspeicher konnte nicht geladen werden. Die Datei bleibt unverändert.",
-    more: "Weitere laden", start: "Start", end: "Ende", prices: "Preise", reason: "Endegrund",
+    page: "{from}–{to} von {count}", page_previous: "Neuere Ladevorgänge", page_next: "Ältere Ladevorgänge",
+    page_error: "Die Ladevorgänge konnten nicht geladen werden.", duration: "Dauer",
+    archived_rows: "{count} ältere Vorgänge liegen nur noch als Monatssumme vor.",
+    start: "Start", end: "Ende", prices: "Preise", reason: "Endegrund",
     unplugged: "Fahrzeug getrennt", idle: "Keine Ladeleistung", estimated: "geschätzt",
     gap: "Datenlücke", restarted: "Neustart während des Ladens", mode_changed: "Modus geändert",
     clock_suspect: "Zeitangaben möglicherweise unzuverlässig", remove: "Vorgang löschen",
@@ -67,6 +72,7 @@ export const STRINGS = {
     chart_cost: "Cost and savings per month · {range}",
     chart_days: "Energy per day · {range}",
     chart_cost_days: "Cost and savings per day · {range}",
+    chart_paid: "Cost per month · {range}", chart_paid_days: "Cost per day · {range}",
     since: "since {month}",
     paid: "Cost", avoided: "Savings", unknown: "unknown",
     no_sessions: "no charging sessions",
@@ -74,6 +80,7 @@ export const STRINGS = {
     stack_total: "together",
     compact_summary: "{period}: cost {cost}, savings {saved}",
     compact_summary_energy: "{period}: {energy} kWh, {sessions} charges",
+    compact_summary_paid: "{period}: cost {cost}",
     sessions_title: "Charging sessions ({count})",
     selection_hint: "Tap a bar for the exact values.",
     selected: "selected", previous_day: "Previous day", next_day: "Next day",
@@ -102,7 +109,10 @@ export const STRINGS = {
     empty: "No completed charging sessions in this selection yet.",
     loading: "Loading history …", error: "Could not load history.", retry: "Try again",
     load_error: "The history store could not be loaded. The file is left unchanged.",
-    more: "Load more", start: "Start", end: "End", prices: "Prices", reason: "End reason",
+    page: "{from}–{to} of {count}", page_previous: "Newer sessions", page_next: "Older sessions",
+    page_error: "The sessions could not be loaded.", duration: "Duration",
+    archived_rows: "{count} older sessions are kept as monthly totals only.",
+    start: "Start", end: "End", prices: "Prices", reason: "End reason",
     unplugged: "Vehicle unplugged", idle: "No charging power", estimated: "estimated",
     gap: "Data gap", restarted: "Restart during charging", mode_changed: "Mode changed",
     clock_suspect: "Timestamps may be unreliable", remove: "Delete session",
@@ -126,6 +136,17 @@ export const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({
 }[c]));
 export const numeric = value => typeof value === "number" && Number.isFinite(value);
 const PERIODS = ["week", "month", "year", "total"];
+/** Charges per page, in every list of every card. */
+export const PAGE_SIZE = 5;
+/** Parts every card can switch off (all on by default), and what they hide. */
+export const PARTS = {
+  show_periods: ".history-periods",
+  show_cars: ".history-filter",
+  show_kpis: ".history-kpis, [data-kpi-note]",
+  show_savings: "",
+  show_metric: ".history-metrics",
+};
+export const CHEVRON = `<svg class="history-chevron" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 export const VIEW_STYLES = `
   .history-view {
     container-type: inline-size; padding: 16px; color: var(--primary-text-color);
@@ -273,18 +294,46 @@ export const VIEW_STYLES = `
     border-top: 1px solid var(--divider-color); font-size: .82rem; cursor: pointer;
   }
   .history-view .history-list-wrap > summary::marker { color: var(--secondary-text-color); }
-  .history-view .history-list { max-height: 540px; overflow-y: auto; }
-  .history-view details { border-top: 1px solid var(--divider-color); padding: 9px 0; }
-  .history-view summary { display: flex; align-items: center; min-height: 44px;
-    cursor: pointer; font-size: .8rem; overflow-wrap: anywhere; }
-  .history-view .history-row { display: inline-flex; flex-wrap: wrap; gap: 5px 12px; }
-  .history-view dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 10px; font-size: .78rem; }
+  .history-view .history-table { width: 100%; border-collapse: collapse; font-size: .84rem; font-variant-numeric: tabular-nums; }
+  .history-view .history-table th {
+    padding: 4px 5px; text-align: start; font-size: .66rem; font-weight: 500; letter-spacing: .02em;
+    text-transform: uppercase; color: var(--secondary-text-color); border-bottom: 1px solid var(--divider-color);
+  }
+  .history-view .history-table td { padding: 0 5px; border-bottom: 1px solid var(--divider-color); }
+  .history-view .history-table :is(th, td):first-child { padding-inline-start: 0; }
+  .history-view .history-table :is(th, td):last-child { padding-inline-end: 0; }
+  .history-view .history-table .num { text-align: end; white-space: nowrap; }
+  .history-view .history-table [data-row] { cursor: pointer; }
+  .history-view .history-table tr[data-open] td { border-bottom: 0; }
+  .history-view .history-when {
+    display: flex; align-items: center; gap: 4px; width: 100%; min-height: 48px; padding: 4px 0;
+    border: 0; background: none; font-size: inherit; text-align: start;
+  }
+  .history-view .history-when small { display: block; line-height: 1.3; overflow-wrap: anywhere; }
+  .history-view .history-chevron { flex: none; color: var(--secondary-text-color); transition: transform .15s; }
+  .history-view [aria-expanded="true"] .history-chevron { transform: rotate(180deg); }
+  .history-view .history-detail td { padding: 0 0 12px; }
+  .history-view .history-table[aria-busy="true"] tbody { opacity: .5; }
+  .history-view .history-pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 8px;
+    font-size: .8rem; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+  .history-view .history-pager button { min-width: 48px; padding: 0; font-size: 1.15rem; line-height: 1; }
+  .history-view button[aria-disabled="true"] { opacity: .4; cursor: default; }
+  .history-view dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 10px; margin: 4px 0 10px; font-size: .78rem; }
   .history-view dt { color: var(--secondary-text-color); }
   .history-view dd { margin: 0; overflow-wrap: anywhere; }
   .history-view .history-flags { padding-left: 20px; font-size: .76rem; }
   .history-view .history-confirm { padding: 10px 0; font-size: .8rem; }
   .history-view .history-error { color: var(--error-color); }
   /* The card can be narrow in a wide dashboard, so measure the card, not the screen. */
+  @container (max-width: 300px) {
+    .history-view .history-table .wide { display: none; }
+  }
+  /* Without the savings three figures are left: one row, or two and a full-width one. */
+  .history-view .history-kpis[data-count="3"] .history-kpi:last-child { grid-column: 1 / -1; }
+  @container not (max-width: 400px) {
+    .history-view .history-kpis[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .history-view .history-kpis[data-count="3"] .history-kpi:last-child { grid-column: auto; }
+  }
   @container (max-width: 400px) {
     .history-view .history-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 10px; }
     .history-view .history-kpi:nth-child(3) { border-left: 0; padding-left: 0; }
@@ -312,7 +361,13 @@ export class HistoryView {
     this.vehicle = options.vehicle || "";
     // "energy" shows kWh per month, "cost" shows paid and avoided money.
     this.metric = options.metric === "cost" ? "cost" : "energy";
+    this.savings = options.show_savings !== false;
+    this.pageSize = options.page_size || PAGE_SIZE;
+    // One page of charges: the rows on screen, where it starts and how many there are.
     this.sessions = [];
+    this.openRows = new Set();
+    this.confirming = null;
+    this.turn = 0;
     this.months = [];
     this.exporting = false;
     this.exportResult = null;
@@ -395,12 +450,12 @@ export class HistoryView {
       <div class="history-kpis"></div><div class="history-note" data-kpi-note></div>
       <figure>
         <div class="history-figure-head"><figcaption></figcaption>
-          ${this.options.showExport === false ? "" : `<button data-export aria-label="${esc(this.t("export_csv"))}" title="${esc(this.t("export_csv"))}"><svg viewBox="0 0 24 24" width="17" height="17"
+          ${this.options.show_export === false ? "" : `<button data-export aria-label="${esc(this.t("export_csv"))}" title="${esc(this.t("export_csv"))}"><svg viewBox="0 0 24 24" width="17" height="17"
             aria-hidden="true"><path d="M12 3v10m0 0 4-4m-4 4-4-4M5 19h14" fill="none"
             stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span aria-hidden="true">CSV</span></button>`}
           <div class="history-metrics" role="group" aria-label="${esc(this.t("chart_unit"))}">
             <button data-metric="energy" aria-pressed="${this.metric === "energy"}" aria-label="${esc(this.t("unit_energy"))}">kWh</button>
-            <button data-metric="cost" aria-pressed="${this.metric === "cost"}" aria-label="${esc(this.t("unit_cost"))}">€</button>
+            <button data-metric="cost" aria-pressed="${this.metric === "cost"}" aria-label="${esc(this.t(this.savings ? "unit_cost" : "kpi_cost"))}">€</button>
           </div></div>
         <div class="history-chart"></div>
         <div class="history-step" data-step hidden>
@@ -414,10 +469,12 @@ export class HistoryView {
         <div class="history-note" data-chart-note></div></figure>
       <p data-status role="status"></p><button data-retry hidden></button>
       <details class="history-list-wrap" data-list-wrap><summary data-list-summary></summary>
-        <div class="history-list"></div></details><button data-more hidden></button>`;
-    this.panel.querySelector("[data-list-wrap]")?.addEventListener("toggle", event => {
+        <div class="history-list"></div></details>`;
+    this.panel.querySelector("[data-list-wrap]").addEventListener("toggle", event => {
       if (event.target.open) this.renderList();
     });
+    this.bindSessions(this.panel.querySelector(".history-list"));
+    this.hideParts();
     const exportButton = this.panel.querySelector("[data-export]");
     if (exportButton) exportButton.onclick = () => this.exportCsv();
     const close = this.panel.querySelector("[data-close]");
@@ -425,10 +482,7 @@ export class HistoryView {
     close.hidden = Boolean(this.options.standalone);
     if (this.options.chartOnly) this.panel.querySelector(".history-filter").remove();
     // The session list is an advanced view, not part of the first screen.
-    if (this.options.showSessions !== true) {
-      this.panel.querySelector("[data-list-wrap]")?.remove();
-      this.panel.querySelector("[data-more]")?.remove();
-    }
+    if (this.options.show_sessions !== true) this.panel.querySelector("[data-list-wrap]").remove();
     this.panel.querySelectorAll("[data-period]").forEach(button => {
       button.onclick = () => { this.period = button.dataset.period; this.update(false); this.load(); };
     });
@@ -484,10 +538,8 @@ export class HistoryView {
     this.panel.querySelectorAll("[data-dir]").forEach(button => {
       button.onclick = () => this.step(Number(button.dataset.dir));
     });
-    const more = this.panel.querySelector("[data-more]");
-    if (more) more.onclick = () => this.load(true);
     }
-    this.panel.querySelector("[data-retry]").onclick = () => this.load(this.offset > 0 && this.sessions.length > 0);
+    this.panel.querySelector("[data-retry]").onclick = () => this.load({offset: this.offset});
     if (this.compact) this.reduce();
     this.update(false);
     this.load();
@@ -498,13 +550,20 @@ export class HistoryView {
     if (!this.options.standalone) close.focus();
   }
 
+  hideParts() {
+    for (const [part, selector] of Object.entries(PARTS)) {
+      if (!selector || this.options[part] !== false) continue;
+      this.panel.querySelectorAll(selector).forEach(node => { node.hidden = true; });
+    }
+  }
+
   reduce() {
     // Turn the full view into a tile: no tabs, no arrows, no selection, no list.
     this.panel.classList.add("history-compact");
     for (const selector of [
       ".history-periods", ".history-filter", "[data-close]", ".history-metrics",
       "[data-step]", "[data-chart-note]", "[data-selection]", ".history-legend",
-      "[data-list-wrap]", "[data-more]", "[data-kpi-note]",
+      "[data-list-wrap]", "[data-kpi-note]",
     ]) {
       this.panel.querySelectorAll(selector).forEach(node => node.remove());
     }
@@ -597,7 +656,7 @@ export class HistoryView {
     }
     if (select) {
       select.value = this.vehicle;
-      select.parentNode.hidden = names.length === 0;
+      select.parentNode.hidden = names.length === 0 || this.options.show_cars === false;
       select.previousElementSibling.textContent = this.t("vehicle");
     }
     const values = rolling ? (answer?.totals || {})
@@ -611,24 +670,26 @@ export class HistoryView {
     const kpis = this.compact
       ? (this.metric === "cost"
         ? [["cost", this.t("kpi_cost"), this.money(values.cost), ""],
-           ["saved", this.t("kpi_saved"), this.money(values.saved), ""]]
+           this.savings ? ["saved", this.t("kpi_saved"), this.money(values.saved), ""]
+             : ["energy", this.t("kpi_energy"), this.fmt(values.energy_kwh, 1), ""]]
         : [["energy", this.t("kpi_energy"), this.fmt(values.energy_kwh, 1), ""],
            ["sessions", this.t("sessions"), this.fmt(values.sessions, 0), ""]])
       : [
         ["sessions", this.t("sessions"), this.fmt(values.sessions, 0), ""],
         ["energy", this.t("kpi_energy"), this.fmt(values.energy_kwh, 1), ""],
         ["cost", this.t("kpi_cost"), this.money(values.cost), ""],
-        ["saved", this.t("kpi_saved"), this.money(values.saved), ""],
+        ...(this.savings ? [["saved", this.t("kpi_saved"), this.money(values.saved), ""]] : []),
       ];
     const html = kpis.map(([key, label, value, sub]) => `<div class="history-kpi" data-kpi="${key}"><small>${esc(label)}</small><b>${esc(this.loadError || this.unavailable || waiting ? "–" : value)}</b><small>${esc(this.loadError || this.unavailable || waiting ? "" : sub)}</small></div>`).join("");
     const tiles = this.panel.querySelector(".history-kpis");
     if (tiles.innerHTML !== html) tiles.innerHTML = html;
+    tiles.dataset.count = kpis.length;
     const average_note = values.sessions
       ? this.t("average").replace("{value}", this.fmt(average, 1)) : "";
     // Per car the saving is only missing for the sensor figures; the window's own
     // totals are summed from the sessions and carry it.
     const priced = rolling ? values : attrs;
-    const partial_note = this.vehicle && !rolling ? this.t("vehicle_saved") :
+    const partial_note = this.vehicle && !rolling && this.savings ? this.t("vehicle_saved") :
       numeric(priced.priced_sessions) && priced.priced_sessions < priced.sessions ? this.t("partial") : "";
     // The bars cover the same calendar period and the same vehicle as these figures,
     // so the note only carries what the numbers themselves cannot say.
@@ -642,7 +703,7 @@ export class HistoryView {
       const chart = this.panel.querySelector(".history-chart");
       if (chart) {
         chart.setAttribute("aria-label", (this.metric === "cost"
-          ? this.t("compact_summary")
+          ? this.t(this.savings ? "compact_summary" : "compact_summary_paid")
             .replace("{period}", this.periodLabel())
             .replace("{cost}", this.money(values.cost))
             .replace("{saved}", this.money(values.saved))
@@ -659,12 +720,10 @@ export class HistoryView {
     this.panel.querySelectorAll("[data-metric]").forEach(button => {
       button.setAttribute("aria-pressed", String(button.dataset.metric === this.metric));
     });
-    const more = this.panel.querySelector("[data-more]");
-    if (more) more.textContent = this.t("more");
     this.panel.querySelector("[data-retry]").textContent = this.t("retry");
     this.renderChart();
     this.status();
-    if (refresh && changed && !this.deleting) this.load();
+    if (refresh && changed && !this.deleting) this.load({offset: this.offset, keep: true});
   }
 
   exportRange() {
@@ -829,11 +888,6 @@ export class HistoryView {
         !this.months.some(month => Number(month.sessions || 0) > 0) ? this.t("empty") : "";
     status.classList.toggle("history-error", this.loadError || this.unavailable || Boolean(this.error));
     this.panel.querySelector("[data-retry]").hidden = !this.error || this.loadError;
-    const more = this.panel.querySelector("[data-more]");
-    if (more) {
-      more.hidden = this.sessions.length < 20 || this.offset >= this.count || this.loadError || this.unavailable;
-      more.disabled = this.loading || this.deleting;
-    }
   }
 
   async service(service, data) {
@@ -844,31 +898,26 @@ export class HistoryView {
     return result?.response;
   }
 
-  async load(append = false) {
-    if (this.closed || (append && (this.loading || this.deleting))) return;
+  /** Read the window on screen. `keep` leaves the rows until the answer replaces them. */
+  async load({offset = 0, keep = false} = {}) {
+    if (this.closed) return;
     const revision = ++this.revision;
     this.loading = true;
     this.error = null;
-    if (!append) {
-      this.sessions = [];
-      this.offset = 0;
-      this.count = 0;
-      this.exportResult = null;
-      this.exportError = "";
-      this.exportExpired = false;
-      this.exportToken = (this.exportToken || 0) + 1;  // a late answer belongs to the old period
-      if (this._expiryTimer) { clearTimeout(this._expiryTimer); this._expiryTimer = null; }
-      this.renderExport();
-      this.renderList();
-    }
+    this.resetPage(keep);
+    this.exportResult = null;
+    this.exportError = "";
+    this.exportExpired = false;
+    this.exportToken = (this.exportToken || 0) + 1;  // a late answer belongs to the old period
+    if (this._expiryTimer) { clearTimeout(this._expiryTimer); this._expiryTimer = null; }
+    this.renderExport();
+    this.renderList();
     this.status();
     if (this.loadError || this.unavailable) { this.loading = false; this.status(); return; }
     const sensor = this.source[this.period];
     const attrs = sensor?.attributes || {};
-    // The chart card has no list unless it was asked for; asking for one row it never
-    // shows would leave the "load more" button unable to appear.
-    const wantsList = !this.options.chartOnly || this.options.showSessions === true;
-    const data = {limit: wantsList ? 20 : 1, offset: this.offset};
+    // Without a list one row is enough: the figures and bars come from the totals.
+    const data = {limit: this.options.show_sessions === true ? this.pageSize : 1, offset};
     // The bars cover the same calendar period and the same car as the figures above
     // them: a week and a month by day, a year and the total by month.
     data.period = this.period;
@@ -888,19 +937,16 @@ export class HistoryView {
     }
     if (calendar && this.period !== "total") { data.start = attrs.period_start; data.end = attrs.period_end; }
     if (this.vehicle) data.vehicle = this.vehicle;
+    this.query = data;
     try {
       const response = await this.service("get_history", data);
       if (this.closed || revision !== this.revision) return;
       if (!Array.isArray(response?.sessions) || !Array.isArray(response?.months) || !numeric(response.count)) throw new Error("Invalid history response");
-      this.sessions = append ? [...this.sessions, ...response.sessions] : response.sessions;
-      this.offset = data.offset + response.sessions.length;
-      this.count = response.sessions.length ? response.count : this.offset;
+      this.takePage(response, offset);
       this.months = response.months;
       this.buckets = Array.isArray(response.buckets) ? response.buckets : response.months;
-      if (!append) {
-        this.windowData = {key: `${this.period}|${this.vehicle}`, totals: response.totals || null,
-          range: response.range || null, vehicles: Array.isArray(response.vehicles) ? response.vehicles : []};
-      }
+      this.windowData = {key: `${this.period}|${this.vehicle}`, totals: response.totals || null,
+        range: response.range || null, vehicles: Array.isArray(response.vehicles) ? response.vehicles : []};
       // Rolling figures arrive with this answer, so paint them now, without a reload.
       if (this.window === "rolling") this.update(false);
       this.renderChart();
@@ -923,7 +969,7 @@ export class HistoryView {
     // Paid and avoided money are two separate facts on one shared axis: `cost`
     // already contains the PV tariff, so they must never be stacked or summed.
     const paid = month => (numeric(month.cost) ? Math.max(0, month.cost) : 0);
-    const avoided = month => (numeric(month.saved) ? Math.max(0, month.saved) : 0);
+    const avoided = month => (this.savings && numeric(month.saved) ? Math.max(0, month.saved) : 0);
     // One bar per period: paid at the bottom, the avoided part on top, so the full
     // height is what the charge would have cost without the own PV.
     const value = month => (money ? paid(month) + avoided(month) : Math.max(0, month.energy_kwh || 0));
@@ -948,15 +994,15 @@ export class HistoryView {
         const spent = !idle && knownCost ? costs : 0;
         const avoidedPart = !idle && knownSaved ? savings : 0;
         const sum = spent + avoidedPart;
-        label = `${keyOf(month)} · ${this.t("paid")}: ${knownCost ? this.money(costs) : this.t("unknown")} · ${
-          this.t("avoided")}: ${knownSaved ? this.money(savings) : this.t("unknown")}` +
-          (knownCost && knownSaved ? ` · ${this.t("stack_total")}: ${this.money(costs + savings)}` : "") +
+        label = `${keyOf(month)} · ${this.t("paid")}: ${knownCost ? this.money(costs) : this.t("unknown")}` +
+          (this.savings ? ` · ${this.t("avoided")}: ${knownSaved ? this.money(savings) : this.t("unknown")}` : "") +
+          (this.savings && knownCost && knownSaved ? ` · ${this.t("stack_total")}: ${this.money(costs + savings)}` : "") +
           (idle ? ` · ${this.t("no_sessions")}` : "");
         // The two segments fill their own bar: their shares add up to 100 %.
         bars = sum > 0
           ? `<div class="history-stack">${
             spent > 0 ? `<div class="history-paid" style="flex:0 0 ${(spent / sum * 100).toFixed(2)}%"></div>` : ""
-          }<div class="history-avoided" style="flex:1 1 auto"></div></div>`
+          }${this.savings ? `<div class="history-avoided" style="flex:1 1 auto"></div>` : ""}</div>`
           : "";
       } else if (split) {
         label += ` · ${this.t("grid")}: ${this.fmt(month.energy_grid_kwh, 1)} · ${this.t("pv")}: ${this.fmt(month.energy_pv_kwh, 1)}`;
@@ -1022,17 +1068,18 @@ export class HistoryView {
     const minimum = this.compact ? 3 : (money ? 30 : (daily ? 12 : 0));
     chart.style.gridTemplateColumns = `repeat(${Math.max(1, months.length)}, minmax(${minimum}px, 1fr))`;
     const caption = this.t(daily
-      ? (money ? "chart_cost_days" : "chart_days")
-      : (money ? "chart_cost" : "chart_months")).replace("{range}", this.chartRange(months));
+      ? (!money ? "chart_days" : this.savings ? "chart_cost_days" : "chart_paid_days")
+      : (!money ? "chart_months" : this.savings ? "chart_cost" : "chart_paid")).replace("{range}", this.chartRange(months));
     // The bars follow the vehicle filter, so the caption names the car.
     this.panel.querySelector("figcaption").textContent =
       this.vehicle ? `${caption} · ${this.vehicle}` : caption;
     const legend = this.panel.querySelector(".history-legend");
     const items = money
-      ? [[this.t("paid"), "paid"], [this.t("avoided"), "avoided"]]
+      // One solid colour that the caption already names needs no legend.
+      ? (this.savings ? [[this.t("paid"), "paid"], [this.t("avoided"), "avoided"]] : [])
       : (months.some(month => numeric(month.energy_grid_kwh)) ? [[this.t("grid"), "grid"], [this.t("pv"), "pv"]] : []);
     if (legend) legend.innerHTML = items.map(([name, key]) => `<span><i class="${key}"></i>${esc(name)}</span>`).join("") +
-      (money ? `<span class="history-stack-note">${esc(this.t("stack_note"))}</span>` : "");
+      (money && this.savings ? `<span class="history-stack-note">${esc(this.t("stack_note"))}</span>` : "");
     this.scrollToNewest();
     const anyMoney = months.some(month => numeric(month.cost) || numeric(month.saved));
     // A day without a charge has no cost either; that is not missing data. Only warn
@@ -1133,8 +1180,8 @@ export class HistoryView {
     if (this.metric === "cost") {
       const knownCost = numeric(month.cost), knownSaved = numeric(month.saved);
       parts.push(`${esc(this.t("paid"))} <b>${esc(knownCost ? this.money(month.cost) : this.t("unknown"))}</b>`);
-      parts.push(`${esc(this.t("avoided"))} <b>${esc(knownSaved ? this.money(month.saved) : this.t("unknown"))}</b>`);
-      if (knownCost && knownSaved) {
+      if (this.savings) parts.push(`${esc(this.t("avoided"))} <b>${esc(knownSaved ? this.money(month.saved) : this.t("unknown"))}</b>`);
+      if (this.savings && knownCost && knownSaved) {
         parts.push(`${esc(this.t("stack_total"))} <b>${esc(this.money(month.cost + month.saved))}</b>`);
       }
     } else {
@@ -1178,81 +1225,187 @@ export class HistoryView {
     chart.scrollLeft = Math.max(0, right - chart.clientWidth + 8);
   }
 
-  renderList() {
-    const list = this.panel.querySelector(".history-list");
-    const wrap = this.panel.querySelector("[data-list-wrap]");
-    const summary = wrap?.querySelector("[data-list-summary]");
-    if (summary) {
-      const total = Math.max(this.count || 0, this.sessions.length);
-      summary.textContent = this.t("sessions_title").replace("{count}", String(total));
+  /** Forget the page on screen; `keep` holds the rows until new ones arrive. */
+  resetPage(keep = false) {
+    ++this.turn;  // a page still on its way belongs to the old window
+    this.turning = false;
+    this.pageError = false;
+    if (keep) return;
+    this.sessions = [];
+    this.offset = 0;
+    this.count = 0;
+    this.confirming = null;
+    this.openRows.clear();
+  }
+
+  takePage(response, offset) {
+    this.sessions = response.sessions;
+    this.count = response.count;
+    this.offset = offset;
+    // The last row of the last page was deleted: step back to the page that is left.
+    if (!response.sessions.length && response.count > 0 && offset > 0) {
+      this.turnPage(Math.floor((response.count - 1) / this.pageSize) * this.pageSize);
     }
-    if (!list) return;
-    if (wrap) wrap.hidden = this.sessions.length === 0;
-    // A closed disclosure needs no rows: build them when it opens.
-    if (wrap && !wrap.open) { list.innerHTML = ""; return; }
-    const opened = new Set([...list.querySelectorAll("details[open]")].map(node => node.dataset.id));
-    list.innerHTML = this.sessions.map((session, index) => {
-      const duration = numeric(session.duration_s) ? `${Math.floor(session.duration_s / 3600)}:${String(Math.floor(session.duration_s / 60) % 60).padStart(2, "0")}` : "–";
-      const mode = value => this.card._modeLabel(value);
-      const fields = [
-        [this.t("start"), this.card._whenLabel(session.started_at) || "–"],
-        [this.t("end"), this.card._whenLabel(session.ended_at) || "–"],
-        [this.t("grid"), `${this.fmt(session.grid_wh / 1000, 1)} kWh`],
-        [this.t("pv"), `${this.fmt((session.energy_wh - session.grid_wh) / 1000, 1)} kWh`],
-        [this.t("prices"), `${this.t("grid")}: ${this.money(session.grid_price)} / kWh · ${this.t("pv")}: ${this.money(session.pv_price)} / kWh`],
-        [this.t("mode"), `${mode(session.mode_start)} → ${mode(session.mode_end)}`],
-        [this.t("reason"), ["unplugged", "idle"].includes(session.end_reason) ? this.t(session.end_reason) : "–"],
-      ];
-      const flags = (session.flags || []).filter(flag => ["gap", "restarted", "mode_changed", "clock_suspect"].includes(flag));
-      return `<details data-id="${esc(session.id)}" ${opened.has(String(session.id)) ? "open" : ""}>
-        <summary><span class="history-row"><span>${esc(this.card._whenLabel(session.last_flow_at || session.ended_at) || "–")}</span>${session.vehicle ? `<span>${esc(session.vehicle)}</span>` : ""}<span>${esc(this.fmt(session.energy_wh / 1000, 1))} kWh</span><span>${esc(duration)} h</span><span>${esc(this.money(session.cost))}</span></span></summary>
-        <dl>${fields.map(([key, value]) => `<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join("")}</dl>
-        <ul class="history-flags">${flags.map(flag => `<li>${esc(this.t(flag))}${flag === "gap" ? ` (${esc(this.fmt(session.gap_s, 0))} s)` : flag === "restarted" ? ` (${esc(this.fmt(session.restarts, 0))})` : ""}</li>`).join("")}</ul>
-        ${session.estimated ? `<p class="history-note">${esc(this.t("estimated"))}</p>` : ""}
-        <button data-delete="${index}" ${this.deleting ? "disabled" : ""}>${esc(this.t("remove"))}</button>
-        <div class="history-confirm" hidden><p>${esc(this.t("confirm"))}</p><button data-confirm="${index}">${esc(this.t("confirm_remove"))}</button> <button data-cancel>${esc(this.t("cancel"))}</button></div>
-      </details>`;
+  }
+
+  /** Read one page of the current query. Figures and bars stay as they are. */
+  async turnPage(offset) {
+    if (this.closed || this.deleting || !this.query) return;
+    const turn = ++this.turn;
+    const current = () => !this.closed && turn === this.turn;
+    this.turning = true;
+    this.pageError = false;
+    this.renderList();
+    try {
+      const response = await this.service("get_history", {...this.query, limit: this.pageSize, offset});
+      if (!current()) return;
+      if (!Array.isArray(response?.sessions) || !numeric(response.count)) throw new Error("Invalid history response");
+      this.turning = false;
+      this.confirming = null;
+      this.openRows.clear();
+      this.takePage(response, offset);
+    } catch {
+      if (current()) { this.turning = false; this.pageError = true; this.wanted = offset; }
+    }
+    if (!this.closed) this.renderList();
+  }
+
+  /** Whether the rows name their car: not when all of them belong to one. */
+  namesCar() { return !this.vehicle; }
+
+  /** One page of charges as a table with a pager: the same in every card. */
+  sessionsHtml(label) {
+    if (this.pageError) {
+      return `<p class="history-note history-error" role="alert">${esc(this.t("page_error"))}</p>
+        <button data-page="${this.wanted || 0}" data-focus="page">${esc(this.t("retry"))}</button>`;
+    }
+    if (!this.sessions.length) {
+      return this.turning ? `<p class="history-note" role="status">${esc(this.t("loading"))}</p>` : "";
+    }
+    const locale = this.card._hass?.locale?.language || "en";
+    const rows = this.sessions.map(session => {
+      const id = String(session.id), open = this.openRows.has(id);
+      const start = new Date(session.started_at || "");
+      const known = !Number.isNaN(start.getTime());
+      const day = known ? start.toLocaleDateString(locale, {day: "2-digit", month: "2-digit", year: "numeric"}) : "–";
+      const under = [known ? start.toLocaleTimeString(locale, {hour: "2-digit", minute: "2-digit"}) : "",
+        this.namesCar() ? session.vehicle || "" : ""].filter(Boolean).join(" · ");
+      const time = numeric(session.duration_s)
+        ? `${Math.floor(session.duration_s / 3600)}:${String(Math.floor(session.duration_s / 60) % 60).padStart(2, "0")} h` : "–";
+      return `<tr data-row="${esc(id)}"${open ? " data-open" : ""}>
+        <td><button class="history-when" data-focus="row-${esc(id)}" aria-expanded="${open}"><span>${esc(day)}<small>${esc(under)}</small></span>${CHEVRON}</button></td>
+        <td class="num">${esc(time)}</td><td class="num">${esc(this.fmt(session.energy_wh / 1000, 1))}</td>
+        <td class="num wide">${esc(this.fmt((session.energy_wh - session.grid_wh) / 1000, 1))}</td>
+        <td class="num">${esc(this.money(session.cost))}</td></tr>${open ? this.detailHtml(session, id) : ""}`;
     }).join("");
-    list.querySelectorAll("[data-delete]").forEach(button => {
-      button.onclick = () => {
-        button.hidden = true;
-        button.nextElementSibling.hidden = false;
-        button.nextElementSibling.querySelector("[data-cancel]").focus();
-      };
-    });
-    list.querySelectorAll("[data-cancel]").forEach(button => {
-      button.onclick = () => {
-        const box = button.parentNode;
-        box.hidden = true;
-        box.previousElementSibling.hidden = false;
-        box.previousElementSibling.focus();
-      };
-    });
-    list.querySelectorAll("[data-confirm]").forEach(button => {
-      button.onclick = () => this.remove(this.sessions[Number(button.dataset.confirm)]);
+    const last = this.offset + this.sessions.length;
+    const turn = (offset, symbol, name, off) => `<button data-page="${offset}" data-focus="${name}" aria-label="${
+      esc(this.t(name))}" aria-disabled="${off || Boolean(this.deleting)}">${symbol}</button>`;
+    return `<table class="history-table"${label ? ` aria-label="${esc(label)}"` : ""} aria-busy="${Boolean(this.turning)}">
+      <thead><tr><th scope="col">${esc(this.t("start"))}</th><th scope="col" class="num">${esc(this.t("duration"))}</th>
+        <th scope="col" class="num" style="text-transform:none">kWh</th><th scope="col" class="num wide">${esc(this.t("pv"))}</th>
+        <th scope="col" class="num">${esc(this.t("cost"))}</th></tr></thead><tbody>${rows}</tbody></table>
+      ${this.count > this.pageSize ? `<div class="history-pager">${
+        turn(Math.max(0, this.offset - this.pageSize), "‹", "page_previous", this.offset === 0)
+      }<span role="status">${esc(this.t("page").replace("{from}", this.offset + 1).replace("{to}", last).replace("{count}", this.count))}</span>${
+        turn(last, "›", "page_next", last >= this.count)}</div>` : ""}`;
+  }
+
+  detailHtml(session, id) {
+    const mode = value => this.card._modeLabel(value);
+    const fields = [
+      [this.t("end"), this.card._whenLabel(session.ended_at) || "–"],
+      [this.t("grid"), `${this.fmt(session.grid_wh / 1000, 1)} kWh`],
+      [this.t("pv"), `${this.fmt((session.energy_wh - session.grid_wh) / 1000, 1)} kWh`],
+      [this.t("prices"), `${this.t("grid")}: ${this.money(session.grid_price)} / kWh · ${this.t("pv")}: ${this.money(session.pv_price)} / kWh`],
+      ...(this.savings ? [[this.t("avoided"), this.money(session.saved)]] : []),
+      [this.t("mode"), `${mode(session.mode_start)} → ${mode(session.mode_end)}`],
+      [this.t("reason"), ["unplugged", "idle"].includes(session.end_reason) ? this.t(session.end_reason) : "–"],
+    ];
+    const flags = (session.flags || []).filter(flag => ["gap", "restarted", "mode_changed", "clock_suspect"].includes(flag));
+    const off = this.deleting ? " disabled" : "";
+    return `<tr class="history-detail"><td colspan="5">
+      <dl>${fields.map(([key, value]) => `<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join("")}</dl>
+      ${flags.length ? `<ul class="history-flags">${flags.map(flag => `<li>${esc(this.t(flag))}${flag === "gap" ? ` (${esc(this.fmt(session.gap_s, 0))} s)` : flag === "restarted" ? ` (${esc(this.fmt(session.restarts, 0))})` : ""}</li>`).join("")}</ul>` : ""}
+      ${session.estimated ? `<p class="history-note">${esc(this.t("estimated"))}</p>` : ""}
+      ${this.confirming === id
+        ? `<div class="history-confirm"><p>${esc(this.t("confirm"))}</p><button data-confirm="${esc(id)}"${off}>${esc(this.t("confirm_remove"))}</button> <button data-cancel data-focus="delete-${esc(id)}"${off}>${esc(this.t("cancel"))}</button></div>`
+        : `<button data-delete="${esc(id)}" data-focus="delete-${esc(id)}"${off}>${esc(this.t("remove"))}</button>`}</td></tr>`;
+  }
+
+  /** One listener for rows, pages and deletion, however often the rows are redrawn. */
+  bindSessions(host) {
+    host.addEventListener("click", event => {
+      const hit = name => event.target.closest?.(`[${name}]`);
+      const page = hit("data-page"), confirm = hit("data-confirm"), row = hit("data-row");
+      if (page) {
+        if (page.getAttribute("aria-disabled") !== "true") this.turnPage(Number(page.dataset.page));
+        return;
+      }
+      if (confirm) { this.remove(confirm.dataset.confirm); return; }
+      if (hit("data-delete")) this.confirming = hit("data-delete").dataset.delete;
+      else if (hit("data-cancel")) this.confirming = null;
+      else if (row) {
+        const id = row.dataset.row;
+        if (!this.openRows.delete(id)) this.openRows.add(id);
+        this.confirming = null;
+      } else return;
+      this.renderList();
     });
   }
 
-  async remove(session) {
+  /** Replace markup only when it changed, and keep the keyboard on the control in use. */
+  fill(node, html) {
+    if (node.filled === html) return;
+    const focus = this.card.shadowRoot.activeElement?.dataset?.focus;
+    node.filled = html;
+    node.innerHTML = html;
+    if (focus && !this.card.shadowRoot.activeElement) {
+      node.querySelector(`[data-focus="${CSS.escape(focus)}"]`)?.focus({preventScroll: true});
+    }
+  }
+
+  renderList() {
+    const list = this.panel.querySelector(".history-list");
+    if (!list) return;
+    const wrap = this.panel.querySelector("[data-list-wrap]");
+    wrap.querySelector("[data-list-summary]").textContent = this.t("sessions_title").replace("{count}", String(this.count));
+    wrap.hidden = !this.count;
+    // A closed disclosure needs no rows: build them when it opens.
+    this.fill(list, wrap.open ? this.sessionsHtml(this.t("history")) : "");
+  }
+
+  /** Controls that would change the window while a deletion is running. */
+  lock(on) {
+    this.panel.querySelectorAll("[data-period], [data-vehicle], [data-car], [data-open-car]").forEach(control => { control.disabled = on; });
+  }
+
+  async reload() {
+    this.update(false);
+    await this.load({offset: this.offset, keep: true});
+  }
+
+  async remove(id) {
     if (this.deleting || this.closed || this.loadError || this.unavailable) return;
     this.deleting = true;
-    this.panel.querySelectorAll("[data-period], [data-vehicle], [data-confirm], [data-delete]").forEach(button => { button.disabled = true; });
+    this.renderList();
+    this.lock(true);
     this.status();
     const revision = this.revision;
-    const data = {session_id: session.id, confirm: true};
+    const data = {session_id: id, confirm: true};
     if (this.source.entryId) data.entry_id = this.source.entryId;
     try {
       const response = await this.service("delete_session", data);
       if (!response?.deleted) throw new Error("Session not deleted");
-      if (!this.closed) { this.update(false); await this.load(); }
+      this.openRows.delete(id);
+      this.confirming = null;
+      this.deleting = false;  // the page may have to step back
+      if (!this.closed) await this.reload();
     } catch {
-      if (!this.closed && revision === this.revision) { this.error = "delete_error"; this.status(); }
+      if (!this.closed && revision === this.revision) this.error = "delete_error";
     } finally {
       this.deleting = false;
-      if (!this.closed) {
-        this.panel.querySelectorAll("[data-period], [data-vehicle]").forEach(button => { button.disabled = false; });
-        this.renderList(); this.status();
-      }
+      if (!this.closed) { this.lock(false); this.renderList(); this.status(); }
     }
   }
 }

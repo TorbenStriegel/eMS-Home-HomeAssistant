@@ -181,7 +181,7 @@ show_history: true      # the History button
 Everything can also be set in the visual editor, which writes only what differs from
 the defaults into your YAML.
 
-The `history:` block sets how the History window opens. It takes the same seven keys as
+The `history:` block sets how the History window opens. It takes the same keys as
 the standalone history card:
 
 ```yaml
@@ -192,7 +192,9 @@ history:
   title: Charging history   # any text; the default is translated
   vehicle: SEAT Leon    # preselect one car
   show_sessions: false  # the list is on by default in this window
+  page_size: 10         # sessions per page (default 5)
   show_export: false    # the export button is on by default
+  show_savings: false   # also: show_periods, show_cars, show_kpis, show_metric (all on)
 ```
 
 A misspelt key is reported when the card is saved, with the key in the message. Blank
@@ -399,10 +401,10 @@ show_sessions: true  # the list is off by default here
 ```
 
 Several cars? `custom:ems-home-vehicle-card` puts the cost and energy of each car side by
-side for the chosen period, with a button per car to switch it on or off
-([details](history.md#cost-per-car)).
+side for the chosen period, with a button per car to switch it on or off. Tap a car's row
+to list its sessions ([details](history.md#cost-per-car)).
 
-The list is newest first, twenty rows at a time. Expand a row for the details. Deleting
+The list is a table, newest first, five rows per page (`page_size`). Tap a row for the details. Deleting
 a charge asks for confirmation and updates the totals; it does not change the
 last-charge snapshot on the card, and it never touches the wallbox. Correcting the most
 recent charge does update that snapshot.

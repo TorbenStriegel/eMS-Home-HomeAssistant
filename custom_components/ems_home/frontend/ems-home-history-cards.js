@@ -2,13 +2,14 @@
 // The view module is imported with the same cache-busting query this module was
 // loaded with, so an update cannot leave an old view behind for four hours.
 const _version = new URL(import.meta.url).searchParams.get("v");
-const {HistoryView, STRINGS, VIEW_STYLES, esc, numeric} = await import(
+const {HistoryView, STRINGS, VIEW_STYLES, PARTS, PAGE_SIZE, CHEVRON, esc, numeric} = await import(
   `./ems-home-history.js${_version ? `?v=${encodeURIComponent(_version)}` : ""}`
 );
 
 const PERIODS = ["week", "month", "year", "total"];
 const WINDOWS = ["rolling", "calendar"];
 const METRICS = ["energy", "cost"];
+const SWITCHES = [...Object.keys(PARTS), "show_sessions", "show_export"];
 const STYLES = `
   :host { display: block; min-width: 0; box-sizing: border-box; }
   ha-card { display: block; overflow: hidden; box-sizing: border-box; max-width: 100%; }
@@ -45,11 +46,11 @@ class HistoryCard extends HTMLElement {
     if (!METRICS.includes(next.metric)) throw new Error("metric: energy | cost");
     if (next.window !== undefined && !WINDOWS.includes(next.window)) throw new Error("window: rolling | calendar");
     if (next.title !== undefined && typeof next.title !== "string") throw new Error("title: string");
-    if (next.show_sessions !== undefined && typeof next.show_sessions !== "boolean") {
-      throw new Error("show_sessions: boolean");
+    for (const name of SWITCHES) {
+      if (next[name] !== undefined && typeof next[name] !== "boolean") throw new Error(`${name}: boolean`);
     }
-    if (next.show_export !== undefined && typeof next.show_export !== "boolean") {
-      throw new Error("show_export: boolean");
+    if (next.page_size !== undefined && (!Number.isInteger(next.page_size) || next.page_size < 1 || next.page_size > 50)) {
+      throw new Error("page_size: integer 1–50");
     }
     if (next.vehicle !== undefined && typeof next.vehicle !== "string") throw new Error("vehicle: string");
     if (next.entities !== undefined && (!next.entities || typeof next.entities !== "object" || Array.isArray(next.entities) ||
@@ -88,19 +89,13 @@ class HistoryCard extends HTMLElement {
     this.shadowRoot.innerHTML = "<ha-card></ha-card>";
     const style = document.createElement("style");
     style.textContent = STYLES;
+    // The switches and the page size keep their names from the configuration. The list is
+    // opt-in here: the ledger is an advanced view, not a default.
     const view = new HistoryView(this, {
+      ...this._config,
       standalone: true,
       chartOnly: this.chartOnly,
-      period: this._config.period,
-      window: this._config.window,
       vehicle: this.chartOnly ? "" : this._config.vehicle,
-      metric: this._config.metric,
-      title: this._config.title,
-      // A chart widget shows the numbers, not the ledger. The full history card keeps
-      // the ledger as a collapsed disclosure; the chart card only on request.
-      // Opt-in everywhere: the ledger is an advanced view, not a default.
-      showSessions: this._config.show_sessions === true,
-      showExport: this._config.show_export !== false,
       // The compact layout is a tile: same data, a fraction of the controls.
       compact: !this.chartOnly && this._config.layout === "compact",
     });
@@ -161,10 +156,15 @@ const CAR_STYLES = `
   .history-view .cars-choice button[aria-pressed="true"]::before { border-color: var(--history-bar); background: var(--history-bar); }
   .history-view .cars-choice button[aria-pressed="false"] { color: var(--secondary-text-color); }
   .history-view .cars-list { list-style: none; margin: 0; padding: 0; }
-  .history-view .cars-row {
+  .history-view .cars-row { padding: 6px 0; border-top: 1px solid var(--divider-color); }
+  .history-view .cars-head {
     display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 2px 12px; align-items: center;
-    padding: 12px 0; border-top: 1px solid var(--divider-color);
+    box-sizing: border-box; width: 100%; padding: 6px 0; border: 0; border-radius: 8px; background: none;
+    font: inherit; color: inherit; text-align: start;
   }
+  .history-view .cars-head:disabled { opacity: 1; }
+  .history-view .cars-head .history-chevron { margin-inline-start: 2px; vertical-align: -3px; }
+  .history-view .cars-sessions { padding: 6px 0 8px; }
   .history-view .cars-icon {
     display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; color: var(--history-bar);
     background: color-mix(in srgb, var(--history-bar) 14%, transparent);
@@ -185,16 +185,7 @@ const CAR_STYLES = `
   .history-view .cars-row[data-idle] .cars-icon { color: var(--secondary-text-color);
     background: color-mix(in srgb, var(--secondary-text-color) 14%, transparent); }
   .history-view [data-status]:empty { display: none; }
-  /* Without the savings three figures are left: one row, or two and a full-width one. */
-  .history-view .history-kpis[data-count="3"] .history-kpi:last-child { grid-column: 1 / -1; }
-  @container not (max-width: 400px) {
-    .history-view .history-kpis[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .history-view .history-kpis[data-count="3"] .history-kpi:last-child { grid-column: auto; }
-  }
 `;
-
-// Parts of the card per car that can be switched off; everything is on by default.
-const CAR_PARTS = ["show_periods", "show_cars", "show_kpis", "show_savings", "show_metric"];
 
 /** Cost and energy per car: the period tabs, figures and bar language of the history. */
 class VehicleView extends HistoryView {
@@ -202,7 +193,7 @@ class VehicleView extends HistoryView {
     super(card, options);
     this.metric = options.metric === "energy" ? "energy" : "cost";
     this.preset = options.vehicles?.length ? options.vehicles : null;
-    this.savings = options.show_savings !== false;
+    this.opened = null;  // the car whose charges are listed, one at a time
     this.choice = new Map();  // taps in the card; the configured selection stays the default
     this.rows = [];
   }
@@ -239,14 +230,12 @@ class VehicleView extends HistoryView {
         <div class="history-legend"></div>
         <div class="history-note" data-chart-note></div></figure>
       <p data-status role="status"></p><button data-retry hidden></button>`;
-    for (const [part, selector] of [["show_periods", ".history-periods"], ["show_kpis", ".history-kpis"],
-      ["show_metric", ".history-metrics"]]) {
-      this.panel.querySelector(selector).hidden = this.options[part] === false;
-    }
+    this.hideParts();
     this.panel.querySelectorAll("[data-period]").forEach(button => {
       button.onclick = () => {
         if (this.period === button.dataset.period) return;
         this.period = button.dataset.period;
+        this.resetPage();
         this.load();
       };
     });
@@ -260,10 +249,43 @@ class VehicleView extends HistoryView {
       this.choice.set(this.keyOf(row), !this.isOn(row));
       this.paint();
     };
+    const list = this.panel.querySelector(".cars-list");
+    list.addEventListener("click", event => {
+      const head = event.target.closest?.("[data-open-car]");
+      if (head) this.toggle(this.rows[Number(head.dataset.openCar)]);
+    });
+    this.bindSessions(list);
     this.panel.querySelector("[data-retry]").onclick = () => this.load();
     this.update(false);
     this.load();
   }
+
+  /** The rows of a car never name it again. */
+  namesCar() { return false; }
+
+  toggle(row) {
+    const key = this.keyOf(row);
+    this.opened = this.opened === key ? null : key;
+    this.resetPage();
+    if (this.opened === null) this.paint();
+    else this.readSessions(0);
+  }
+
+  /** One page of the opened car in the window on screen, never the whole history. */
+  readSessions(offset) {
+    this.query = {...this.request(), vehicle: this.opened};
+    return this.turnPage(offset);
+  }
+
+  request() {
+    const data = {limit: 1, offset: 0, period: this.period, window: this.window};
+    if (this.source.entryId) data.entry_id = this.source.entryId;
+    return data;
+  }
+
+  // The shared code redraws the list and the status; here both are part of one picture.
+  renderList() { this.paint(); }
+  status() { this.paint(); }
 
   update(refresh = true) {
     if (this.closed || !this.panel) return;
@@ -278,13 +300,14 @@ class VehicleView extends HistoryView {
     const changed = this.sourceSignature !== undefined && this.sourceSignature !== signature;
     this.sourceSignature = signature;
     this.paint();
-    if (refresh && changed) this.load();
+    if (refresh && changed && !this.deleting) this.load({offset: this.offset});
   }
 
-  async load() {
+  async load({offset = 0} = {}) {
     if (this.closed) return;
     this.update(false);
     const revision = ++this.revision;
+    this.resetPage(true);
     this.error = null;
     this.loading = !this.loadError && !this.unavailable;
     if (this.loading && (!this.source.trusted || !this.source[this.period])) {
@@ -294,10 +317,8 @@ class VehicleView extends HistoryView {
     this.paint();
     if (!this.loading) return;
     const period = this.period;
-    const data = {limit: 1, offset: 0, period, window: this.window};
-    if (this.source.entryId) data.entry_id = this.source.entryId;
     try {
-      const response = await this.service("get_history", data);
+      const response = await this.service("get_history", this.request());
       if (this.closed || revision !== this.revision) return;
       if (!Array.isArray(response?.vehicle_totals)) throw new Error("Invalid history response");
       this.rows = [...response.vehicle_totals];
@@ -310,6 +331,9 @@ class VehicleView extends HistoryView {
       }
       this.buckets = response.buckets || [];
       this.answered = period;
+      const row = this.rows.find(item => this.keyOf(item) === this.opened);
+      if (row?.sessions) this.readSessions(offset);
+      else this.resetPage();
     } catch {
       if (!this.closed && revision === this.revision) this.error = "error";
     } finally {
@@ -327,10 +351,7 @@ class VehicleView extends HistoryView {
 
   paint() {
     const {panel} = this;
-    const set = (selector, html) => {
-      const node = panel.querySelector(selector);
-      if (node.innerHTML !== html) node.innerHTML = html;
-    };
+    const set = (selector, html) => this.fill(panel.querySelector(selector), html);
     const press = (selector, on) => panel.querySelectorAll(selector).forEach(button => {
       button.setAttribute("aria-pressed", String(on(button)));
     });
@@ -352,7 +373,8 @@ class VehicleView extends HistoryView {
     press("[data-car]", button => this.isOn(this.rows[Number(button.dataset.car)]));
 
     // Figures of another period must never stand under the new label.
-    const ready = this.answered === this.period && !this.loadError && !this.unavailable && !this.error;
+    const broken = this.loadError || this.unavailable || (this.error && this.error !== "delete_error");
+    const ready = this.answered === this.period && !broken;
     const money = this.metric === "cost";
     const shown = this.rows.filter(row => this.isOn(row));
     const value = row => (money ? this.amount(row, "cost") : row.energy_kwh) || 0;
@@ -386,15 +408,24 @@ class VehicleView extends HistoryView {
       ].filter(Boolean).map(text => text.replaceAll(" ", "\u00a0"));  // wrap between facts, not inside one
       const parts = money ? [["history-paid", cost], ["history-avoided", saved]]
         : [["history-grid", row.energy_grid_kwh], ["history-pv", row.energy_pv_kwh]];
-      const bar = ready && longest ? `<div class="cars-bar" style="width:${(length(row) / longest * 100).toFixed(2)}%">${
-        parts.filter(([, part]) => part > 0).map(([name, part]) => `<div class="${name}" style="flex:${part} 1 0"></div>`).join("")}</div>` : "";
+      const bar = ready && longest ? `<span class="cars-bar" style="width:${(length(row) / longest * 100).toFixed(2)}%">${
+        parts.filter(([, part]) => part > 0).map(([name, part]) => `<span class="${name}" style="flex:${part} 1 0"></span>`).join("")}</span>` : "";
       // One car alone is always 100 %, which says nothing.
       const percent = ready && share !== null && shown.length > 1
         ? `<small title="${esc(this.t(money ? "car_share_cost" : "car_share_energy").replace("{value}", share))}">${esc(share)} %</small>` : "";
-      return `<li class="cars-row"${ready && !row.sessions ? " data-idle" : ""}><span class="cars-icon">${CAR_ICON}</span>
-        <div class="cars-name">${esc(this.nameOf(row))}<small>${esc(details.join(" · ")) || "&nbsp;"}</small></div>
-        <div class="cars-values"><b>${esc(ready ? this.money(cost) : "–")}</b><span>${esc(ready ? `${this.fmt(row.energy_kwh, 1)} kWh` : "–")}</span></div>
-        <div class="cars-share"><div class="cars-track">${bar}</div>${percent}</div></li>`;
+      const lists = this.options.show_sessions !== false && (!ready || row.sessions > 0);
+      const open = ready && lists && this.opened === this.keyOf(row);
+      const index = this.rows.indexOf(row);
+      const [tag, attributes] = lists
+        ? ["button", ` data-open-car="${index}" data-focus="car-${index}" aria-expanded="${open}"${this.deleting ? " disabled" : ""}`] : ["div", ""];
+      const older = open && this.count && row.sessions > this.count
+        ? `<p class="history-note">${esc(this.t("archived_rows").replace("{count}", row.sessions - this.count))}</p>` : "";
+      return `<li class="cars-row"${ready && !row.sessions ? " data-idle" : ""}><${tag} class="cars-head"${attributes}>
+        <span class="cars-icon">${CAR_ICON}</span>
+        <span class="cars-name">${esc(this.nameOf(row))}${lists ? CHEVRON : ""}<small>${esc(details.join(" · ")) || "&nbsp;"}</small></span>
+        <span class="cars-values"><b>${esc(ready ? this.money(cost) : "–")}</b><span>${esc(ready ? `${this.fmt(row.energy_kwh, 1)} kWh` : "–")}</span></span>
+        <span class="cars-share"><span class="cars-track">${bar}</span>${percent}</span></${tag}>${
+        open ? `<div class="cars-sessions">${this.sessionsHtml(this.nameOf(row))}${older}</div>` : ""}</li>`;
     }).join(""));
 
     const range = this.answered === this.period ? this.chartRange(this.buckets) : this.periodLabel();
@@ -424,9 +455,6 @@ class VehicleCard extends HistoryCard {
     if (vehicles !== undefined && (!Array.isArray(vehicles) || vehicles.some(name => typeof name !== "string"))) {
       throw new Error("vehicles: list of names");
     }
-    for (const part of CAR_PARTS) {
-      if (config[part] !== undefined && typeof config[part] !== "boolean") throw new Error(`${part}: boolean`);
-    }
     super.setConfig({metric: "cost", ...config});
   }
 
@@ -451,9 +479,9 @@ const FIELD_LABELS = {
        calendar: "Kalender (diese Woche, dieser Monat, dieses Jahr)",
        months: "Monate im Diagramm", metric: "Diagramm zeigt", vehicle: "Fahrzeug (Vorauswahl)", vehicles: "Autos (Vorauswahl)",
        entry_id: "Config Entry (nur bei mehreren Geräten)", energy: "Energie (kWh)", cost: "Kosten (€)",
-       show_sessions: "Ladevorgänge auflisten (erweitert)",
+       show_sessions: "Ladevorgänge auflisten", page_size: "Ladevorgänge je Seite", shown: "Anzeige",
        show_export: "CSV-Export in der Karte zeigen",
-       show_periods: "Zeitraum-Tasten zeigen", show_cars: "Auto-Tasten zeigen", show_kpis: "Kennzahlen zeigen",
+       show_periods: "Zeitraum-Tasten zeigen", show_cars: "Autoauswahl zeigen", show_kpis: "Kennzahlen zeigen",
        show_savings: "Ersparnis zeigen", show_metric: "Umschalter kWh/€ zeigen",
        full: "Groß", compact: "Kompakt", all: "Alle Fahrzeuge"},
   en: {title: "Title", period: "Initial period", layout: "Layout",
@@ -461,15 +489,16 @@ const FIELD_LABELS = {
        calendar: "Calendar (this week, this month, this year)",
        months: "Months in the chart", metric: "Chart shows", vehicle: "Vehicle (preset)", vehicles: "Cars (preset)",
        entry_id: "Config entry (several devices only)", energy: "Energy (kWh)", cost: "Cost (€)",
-       show_sessions: "List charging sessions (advanced)",
+       show_sessions: "List the charging sessions", page_size: "Sessions per page", shown: "Shown in the card",
        show_export: "Show the CSV export in the card",
-       show_periods: "Show the period buttons", show_cars: "Show the car buttons", show_kpis: "Show the key figures",
+       show_periods: "Show the period buttons", show_cars: "Show the choice of cars", show_kpis: "Show the key figures",
        show_savings: "Show the savings", show_metric: "Show the kWh/€ switch",
        full: "Full", compact: "Compact", all: "All vehicles"},
 };
 
+const ALL_PARTS = Object.fromEntries(Object.keys(PARTS).map(part => [part, true]));
 const HISTORY_CARD_DEFAULTS = {period: "month", window: "rolling", layout: "full", months: 12, metric: "energy",
-  show_sessions: false, show_export: true};
+  ...ALL_PARTS, show_sessions: false, show_export: true, page_size: PAGE_SIZE};
 
 class HistoryCardEditor extends HTMLElement {
   static DEFAULTS = HISTORY_CARD_DEFAULTS;
@@ -484,6 +513,7 @@ class HistoryCardEditor extends HTMLElement {
   setConfig(config = {}) {
     // Effective defaults, or a fresh card's editor shows empty fields while the card
     // uses month / full / 12 / energy / list off / export on.
+    this._given = config;
     this._config = {...this.constructor.DEFAULTS, ...config};
     this._render();
   }
@@ -517,18 +547,27 @@ class HistoryCardEditor extends HTMLElement {
         options: [{value: "", label: this._text("all")},
                   ...vehicles.map(name => ({value: name, label: name}))],
       }}});
-      // The ledger stays out of the first screen unless it is asked for.
-      fields.push({name: "show_sessions", selector: {boolean: {}}});
-    }
-    if (this.chartOnly || this._config.layout !== "compact") {
-      // A compact tile has no export, so the switch would only lie.
-      fields.push({name: "show_export", selector: {boolean: {}}});
     }
     fields.push(
+      this._shown(),
       // Picking the entry is safer than typing an opaque id.
       {name: "entry_id", selector: {config_entry: {integration: "ems_home"}}},
     );
     return fields;
+  }
+
+  /** The switches in one closed group; only those the layout really has. */
+  _switches() {
+    if (this.chartOnly) return ["show_kpis", "show_savings", "show_metric", "show_sessions", "show_export"];
+    return this._config.layout === "compact" ? ["show_kpis", "show_savings"] : SWITCHES;
+  }
+
+  _shown() {
+    const names = this._switches();
+    return {name: "", type: "expandable", title: this._text("shown"), icon: "mdi:eye-outline", schema: [
+      ...names.map(name => ({name, selector: {boolean: {}}})),
+      ...(names.includes("show_sessions") ? [{name: "page_size", selector: {number: {min: 1, max: 50, step: 1, mode: "box"}}}] : []),
+    ]};
   }
 
   _help(key) {
@@ -537,18 +576,20 @@ class HistoryCardEditor extends HTMLElement {
       de: {vehicle: "Wirkt auf Liste, Kennzahlen und Balken.",
            vehicles: "Leer = alle Autos. In der Karte lässt sich jedes Auto an- und abwählen.",
            show_periods: "Aus: Die Karte bleibt beim Startzeitraum.", show_cars: "Aus: Die Karte bleibt bei der Vorauswahl.",
-           show_kpis: "Die Summen über der Liste.", show_savings: "Kennzahl, Text und schraffierter Balkenteil.",
+           page_size: "So viele werden auf einmal geladen, der Rest per Blättern (1–50).",
+           show_kpis: "Die Zahlen oben in der Karte.", show_savings: "Kennzahl, Text und schraffierter Balkenteil.",
            show_metric: "Aus: Das Diagramm bleibt bei der Einstellung oben.",
            window: "Standard rollierend: immer ein volles Diagramm. Kalender passt zu den Zeitraum-Sensoren.",
-           show_sessions: "Standard aus. Zeigt unter dem Diagramm die einzelnen Ladevorgänge.",
+           show_sessions: "Die einzelnen Ladevorgänge als Tabelle.",
            show_export: "Standard an. Das Download-Symbol über dem Diagramm und der Ersatzlink."},
       en: {vehicle: "Affects the list, the figures and the bars.",
            vehicles: "Empty = all cars. Each car can be switched on and off in the card.",
            show_periods: "Off: the card stays on the initial period.", show_cars: "Off: the card stays on the preset cars.",
-           show_kpis: "The totals above the list.", show_savings: "Figure, text and the hatched part of the bar.",
+           page_size: "This many are loaded at a time, the rest by paging (1–50).",
+           show_kpis: "The figures at the top of the card.", show_savings: "Figure, text and the hatched part of the bar.",
            show_metric: "Off: the chart stays on the setting above.",
            window: "Rolling by default: always a full chart. Calendar matches the period sensors.",
-           show_sessions: "Off by default. Shows the individual charging sessions below the chart.",
+           show_sessions: "The individual charging sessions as a table.",
            show_export: "On by default. The download symbol above the chart and its fallback link."},
     };
     return ((text[lang] || text.en)[key]) || "";
@@ -594,9 +635,11 @@ class HistoryCardEditor extends HTMLElement {
       // An emptied field must remove the option instead of storing a blank value.
       if (typeof value === "string" && !value.trim()) continue;
       if (Array.isArray(value) && !value.length) continue;
+      // Keep the YAML short: a default is only written if it was there before.
+      if (this.constructor.DEFAULTS[key] === value && !(key in (this._given || {}))) continue;
       next[key] = value;
     }
-    this._config = next;
+    this._config = {...this.constructor.DEFAULTS, ...next};
     this.dispatchEvent(new CustomEvent("config-changed", {detail: {config: next}, bubbles: true, composed: true}));
   }
 
@@ -611,8 +654,9 @@ class HistoryChartEditor extends HistoryCardEditor {
 }
 
 class VehicleCardEditor extends HistoryCardEditor {
-  static DEFAULTS = {period: "month", window: "rolling", metric: "cost",
-    ...Object.fromEntries(CAR_PARTS.map(part => [part, true]))};
+  static DEFAULTS = {period: "month", window: "rolling", metric: "cost", ...ALL_PARTS, show_sessions: true, page_size: PAGE_SIZE};
+
+  _switches() { return [...Object.keys(PARTS), "show_sessions"]; }
 
   _schema() {
     const fields = Object.fromEntries(super._schema().map(field => [field.name, field]));
@@ -621,8 +665,7 @@ class VehicleCardEditor extends HistoryCardEditor {
       {name: "vehicles", selector: {select: {mode: "dropdown", multiple: true, custom_value: true,
         options: this._vehicles().map(name => ({value: name, label: name}))}}},
       fields.period, fields.window, fields.metric,
-      ...CAR_PARTS.map(name => ({name, selector: {boolean: {}}})),
-      fields.entry_id,
+      this._shown(), fields.entry_id,
     ];
   }
 

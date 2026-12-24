@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>eMS Home – Ladekosten pro Auto</title>
-<!-- ?theme=light|dark  ?w=<px>  ?metric=cost|energy  ?period=…  ?cars=A,B  ?compare=1 (history chart beside it)  ?off=kpis,savings,… -->
+<!-- ?theme=light|dark  ?w=<px>  ?metric=cost|energy  ?period=…  ?cars=A,B  ?compare=1 (history card beside it)  ?off=kpis,savings,…  ?open=<car> (its charges)  ?row=1 (first charge unfolded) -->
 <style>
   body { margin: 0; padding: 14px; font-family: Roboto, "Helvetica Neue", Arial, sans-serif; background: var(--page);
     display: flex; gap: 14px; align-items: flex-start; }
@@ -33,9 +33,22 @@ const buckets = Array.from({length: 30}, (_, n) => {
   return {day: date.toISOString().slice(0, 10), key: date.toISOString().slice(0, 10), sessions: on ? 1 : 0, energy_kwh: grid + pv,
     energy_grid_kwh: grid, energy_pv_kwh: pv, cost: on ? grid * .35 : null, saved: on ? pv * .35 : null, current: n === 29, future: false};
 });
+// The charges behind the figures: every car's energy spread over its sessions.
+const charges = cars.flatMap(row => Array.from({length: row.sessions}, (_, n) => {
+  const weight = (1 + n % 3) / Array.from({length: row.sessions}, (_, k) => 1 + k % 3).reduce((a, b) => a + b, 0);
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1 - n * 2, 17 + n % 4, 12 + n * 7 % 45);
+  const duration = row.energy_kwh * weight / 10.6 * 3600;
+  return {id: `${row.vehicle}-${n}`, vehicle: row.vehicle, started_at: start.toISOString(), ended_at: new Date(+start + duration * 1000).toISOString(),
+    duration_s: duration, energy_wh: row.energy_kwh * weight * 1000, grid_wh: row.energy_grid_kwh * weight * 1000, grid_price: .35, pv_price: 0,
+    cost: row.cost * weight, saved: row.saved * weight, mode_start: "hybrid", mode_end: "hybrid", end_reason: "idle", flags: [], estimated: true};
+})).sort((a, b) => b.started_at.localeCompare(a.started_at));
+const page = (vehicle, limit, offset) => {
+  const chosen = charges.filter(row => vehicle === undefined || row.vehicle === vehicle);
+  return {sessions: chosen.slice(offset, offset + limit), count: chosen.length};
+};
 const total = key => cars.reduce((sum, row) => sum + row[key], 0);
 const hass = {themes: {darkMode: dark}, language: "de", locale: {language: "de-DE"}, states: {}, entities: {},
-  callWS: async () => ({response: {sessions: [], count: 0, months: [], buckets, vehicle_totals: cars, vehicles: cars.map(row => row.vehicle),
+  callWS: async ({service_data: {vehicle, limit, offset}}) => ({response: {...page(vehicle, limit, offset), months: [], buckets, vehicle_totals: cars, vehicles: cars.map(row => row.vehicle),
     range: {}, totals: {sessions: total("sessions"), energy_kwh: total("energy_kwh"), cost: total("cost"), saved: total("saved"), avg_kwh: total("energy_kwh") / total("sessions")}}})};
 for (const period of ["week", "month", "year", "total"]) {
   const id = `sensor.ems_home_history_${period}`;
@@ -56,7 +69,16 @@ const add = (tag, config) => {
 const off = Object.fromEntries((params.get("off") || "").split(",").filter(Boolean).map(part => [`show_${part}`, false]));
 const config = {period: params.get("period") || "month", metric: params.get("metric") || "cost"};
 add("ems-home-vehicle-card", {...config, ...off, ...(params.get("cars") ? {vehicles: params.get("cars").split(",")} : {})});
-if (params.get("compare")) add("ems-home-history-chart", config);
+if (params.get("compare")) add("ems-home-history-card", {...config, ...off, show_sessions: true});
+const settle = () => new Promise(done => setTimeout(done, 50));
+await settle();
+for (const {shadowRoot} of document.querySelectorAll("body > :not(script)")) {
+  [...shadowRoot.querySelectorAll("[data-open-car]")].find(node => node.textContent.includes(params.get("open") || "\0"))?.click();
+  const list = shadowRoot.querySelector("[data-list-wrap]");
+  if (list && params.get("open")) list.open = true;
+  await settle();
+  if (params.get("row")) shadowRoot.querySelector(".history-when")?.click();
+}
 </script>
 </body>
 </html>

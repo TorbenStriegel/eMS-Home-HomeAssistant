@@ -108,7 +108,7 @@ get_history:
         text:
     vehicle:
       name: Vehicle
-      description: Exact vehicle name. Empty field omitted = all vehicles.
+      description: Exact vehicle name. Left out = all vehicles, empty text = charges without a vehicle name.
       selector:
         text:
     period:
@@ -232,7 +232,7 @@ export_history:
         text:
     vehicle:
       name: Vehicle
-      description: Exact vehicle name. Empty field omitted = all vehicles.
+      description: Exact vehicle name. Left out = all vehicles, empty text = charges without a vehicle name.
       selector:
         text:
 

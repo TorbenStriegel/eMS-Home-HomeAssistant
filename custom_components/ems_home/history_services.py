@@ -181,6 +181,11 @@ def _recost(session: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _of_vehicle(session, vehicle):
+    """Whether a charge belongs to this car; an empty name asks for charges without one."""
+    return session.get("vehicle") == vehicle if vehicle else not _named(session)
+
+
 def _filtered(sessions, data):
     start = _local_bound(data["start"]) if "start" in data else None
     end = _local_bound(data["end"], end=True) if "end" in data else None
@@ -193,7 +198,7 @@ def _filtered(sessions, data):
             continue
         if end is not None and timestamp >= end:
             continue
-        if "vehicle" in data and session.get("vehicle") != data["vehicle"]:
+        if "vehicle" in data and not _of_vehicle(session, data["vehicle"]):
             continue
         result.append(session)
     # Compare instants, not ISO strings with potentially different offsets.
@@ -247,7 +252,13 @@ def _for_vehicle(sessions, archives, vehicle):
     """The same data as the KPIs of one car: its sessions and its archived share."""
     if vehicle is None:
         return sessions, archives
-    chosen = [session for session in sessions if session.get("vehicle") == vehicle]
+    chosen = [session for session in sessions if _of_vehicle(session, vehicle)]
+    if not vehicle:
+        return chosen, [
+            {month: share for month, bucket in archive.items()
+             if (share := unnamed_share(bucket))["count"]}
+            for archive in archives
+        ]
     # Archived months keep a per-vehicle bucket with the same counters as the month.
     narrowed = [
         {month: bucket["by_vehicle"][vehicle]
@@ -375,12 +386,7 @@ def _vehicle_totals(sessions, archives, period, window):
 
     rows = [row(name, *_for_vehicle(sessions, archives, name))
             for name in sorted(names, key=str.casefold)]
-    unnamed = [session for session in sessions if not _named(session)]
-    rest = [
-        {month: share for month, bucket in archive.items()
-         if (share := unnamed_share(bucket))["count"]}
-        for archive in archives
-    ]
+    unnamed, rest = _for_vehicle(sessions, archives, "")
     if unnamed or any(rest):
         rows.append(row(None, unnamed, rest))
     return rows

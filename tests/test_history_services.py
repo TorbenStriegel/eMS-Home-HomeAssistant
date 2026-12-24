@@ -1451,6 +1451,36 @@ def test_vehicle_rows_ignore_the_vehicle_filter(tmp_path):
     asyncio.run(run())
 
 
+def test_an_empty_vehicle_asks_for_the_charges_without_a_car(tmp_path):
+    """The row without a name must be able to list exactly what it adds up."""
+    async def run():
+        hass, _ = await setup(tmp_path, [*_garage(), record("blank", started_at="2026-11-22T13:00:00+00:00", vehicle=" ")])
+        result = await call(hass, period="week", window="rolling", vehicle="")
+        row = _rows(result)[None]
+        assert [session["id"] for session in result["sessions"]] == ["blank", "guest"]
+        assert (result["count"], result["totals"]["sessions"]) == (row["sessions"], row["sessions"]) == (2, 2)
+        assert result["totals"]["energy_kwh"] == row["energy_kwh"]
+        assert sum(bucket["energy_kwh"] for bucket in result["buckets"]) == pytest.approx(row["energy_kwh"])
+
+    asyncio.run(run())
+
+
+def test_the_charges_of_every_car_page_without_loss(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, _garage())
+        window = {"period": "total", "window": "rolling"}
+        everything = await call(hass, **window)
+        listed = []
+        for row in everything["vehicle_totals"]:
+            for offset in range(row["sessions"]):
+                page = await call(hass, **window, vehicle=row["vehicle"] or "", limit=1, offset=offset)
+                assert page["count"] == row["sessions"]
+                listed += [session["id"] for session in page["sessions"]]
+        assert sorted(listed) == sorted(session["id"] for session in everything["sessions"])
+
+    asyncio.run(run())
+
+
 def test_vehicle_rows_include_archived_months_and_their_unnamed_rest(tmp_path):
     async def run():
         hass, coordinator = await setup(tmp_path, [record("seat")])
@@ -1470,6 +1500,8 @@ def test_vehicle_rows_include_archived_months_and_their_unnamed_rest(tmp_path):
         rest = rows[None]
         assert (rest["sessions"], rest["energy_kwh"], rest["cost"], rest["saved"], rest["price_per_kwh"]) == (
             1, 5.0, 1.5, 0.5, 0.3)
+        unnamed = await call(hass, period="total", window="rolling", vehicle="")
+        assert (unnamed["count"], unnamed["totals"]["sessions"], unnamed["totals"]["energy_kwh"]) == (0, 1, 5.0)
         # Outside the window the archived cars stay in the list with nothing charged.
         week = _rows(await call(hass, period="week", window="rolling"))
         assert week["Old Seat"]["sessions"] == 0 and week[None]["sessions"] == 0

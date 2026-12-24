@@ -74,9 +74,10 @@ count, energy/average, cost and saving; an optional vehicle filter narrows the
 selection. The bars below always show the same period and the same car as the figures:
 the week Monday to Sunday and the month day by day, the year January to December, the
 total every month since the first charge. Days after today stay empty. The
-newest-first session list loads in pages
-of 20 with **Load more**. Expand a row for start/end, duration, grid/PV energy,
-stored tariffs, mode, end reason and estimated/gap/restart indicators.
+session list is a table, newest first, with start, duration, energy, PV share and cost.
+It loads one page of five at a time (`page_size`, 1–50); the arrows below turn the pages.
+Tap a row for the end, grid/PV energy, stored tariffs, mode, end reason and
+estimated/gap/restart indicators.
 Deleting a session requires confirmation and updates the period totals; it does
 not change the last-session snapshot or control the wallbox. With several entries,
 select the device through entity mappings or an explicit card `entry_id`.
@@ -106,6 +107,8 @@ layout: full                         # full | compact (see below)
 metric: energy                       # energy = kWh, cost = paid and avoided money
 vehicle: "Polestar 2"                # optional, preset for the vehicle filter
 title: Charging history             # optional, replaces the heading
+show_sessions: false                 # the session table, default false here
+page_size: 5                         # sessions per page, 1–50
 show_export: true                    # download symbol, default true
 ```
 
@@ -125,12 +128,24 @@ window: rolling                      # or calendar
 metric: cost                         # what the bars show first: cost | energy
 vehicles: [Tesla Model Y, VW ID.3]   # optional, preselected cars; without it all
 title: Ladekosten pro Auto           # optional
+show_sessions: true                  # tap a car to list its sessions, default true here
+page_size: 5                         # sessions per page, 1–50
+```
+
+All three cards and the `history:` block of the main card share the same switches, all on
+by default:
+
+```yaml
 show_periods: true                   # the period buttons
-show_cars: true                      # the car buttons
-show_kpis: true                      # the totals above the list
+show_cars: true                      # the car buttons or the vehicle filter
+show_kpis: true                      # the figures at the top
 show_savings: true                   # savings as figure, text and hatched bar
 show_metric: true                    # the kWh / € switch
 ```
+
+A hidden control keeps its configured value: without period buttons the card stays on
+`period`. The chart card has neither period buttons nor a vehicle filter, so those two
+switches change nothing there; the compact tile knows `show_kpis` and `show_savings`.
 
 The figures above the chart and the bars below it always cover the same time and the
 same car. Which time is set by `window`:
@@ -220,11 +235,13 @@ it back; the figures at the top always add up the cars that are switched on. The
 
 - `vehicles` sets which cars are on when the card opens. The others stay available as
   buttons. The choice made in the card itself lasts until the dashboard is reloaded.
-- **Less on the card:** the five `show_…` switches (all on by default, also in the visual
-  editor) hide the period buttons, the car buttons, the totals, the savings and the kWh/€
-  switch. A hidden control keeps its configured value: without period buttons the card
-  stays on `period`, without car buttons on `vehicles`. The heading of the list always
-  names the period.
+- **Tap a car's row to see its sessions** in the chosen period: the same table as in the
+  history, one page at a time, with details and deletion per row. One car is open at a
+  time. `show_sessions: false` turns this off. Sessions of archived months exist as
+  monthly totals only; a line below the table says how many are missing from it.
+- **Less on the card:** the `show_…` switches above, also in the visual editor under
+  *Shown in the card*. Without car buttons the card stays on `vehicles`. The heading of the
+  list always names the period.
 - Every car that ever charged is listed, also with nothing in the chosen period, so the
   comparison does not change its members. Charges without a car name appear as
   **Ohne Fahrzeug** / *No vehicle*: all rows together are always the full total.
@@ -239,7 +256,7 @@ response data. The first four take `entry_id` to target a specific loaded config
 
 | Service | Fields and result |
 |---|---|
-| `ems_home.get_history` | Optional `entry_id`, `start`, `end`, exact `vehicle`; `limit` 1–200 (default 20), `offset` ≥ 0 (default 0); `period: week\|month\|year\|total` with `window: calendar\|rolling` (default `calendar`) for chart buckets that cover exactly that period and follow `vehicle` (what the card uses; each bucket also carries `current` and `future`), plus `totals` (the figures summed over the same window), `range` (`start`/`end`, end exclusive), `vehicles` and `vehicle_totals` (one row per car over the same window, independent of `vehicle`; `vehicle: null` holds charges without a name); without `start`/`end` the session list then covers the same window; without `period`, `months` 6–24 (default 12) for the monthly chart and `resolution: month\|day` with `days` 1–92 (default 30) for a rolling window. Returns `sessions`, filtered `count`, pagination fields, unfiltered `months` plus `buckets`; every bucket carries `energy_grid_kwh` and `energy_pv_kwh` where the month is still detailed. Without `entry_id`, combines loaded entries. |
+| `ems_home.get_history` | Optional `entry_id`, `start`, `end`, exact `vehicle` (empty = sessions without a car name); `limit` 1–200 (default 20), `offset` ≥ 0 (default 0); `period: week\|month\|year\|total` with `window: calendar\|rolling` (default `calendar`) for chart buckets that cover exactly that period and follow `vehicle` (what the card uses; each bucket also carries `current` and `future`), plus `totals` (the figures summed over the same window), `range` (`start`/`end`, end exclusive), `vehicles` and `vehicle_totals` (one row per car over the same window, independent of `vehicle`; `vehicle: null` holds charges without a name); without `start`/`end` the session list then covers the same window; without `period`, `months` 6–24 (default 12) for the monthly chart and `resolution: month\|day` with `days` 1–92 (default 30) for a rolling window. Returns `sessions`, filtered `count`, pagination fields, unfiltered `months` plus `buckets`; every bucket carries `energy_grid_kwh` and `energy_pv_kwh` where the month is still detailed. Without `entry_id`, combines loaded entries. |
 | `ems_home.delete_session` | Required `session_id` (the session's `id`) and `confirm: true`; optional `entry_id`. Permanently deletes one matching individual record and returns `deleted`. Without `entry_id`, finds the first match across loaded entries. |
 | `ems_home.update_session` | Required `session_id`; optional `vehicle` (empty clears it), `grid_price`, `pv_price`, `note` (max 200 characters) and `entry_id`. Correcting a price recalculates `cost` and `saved` from the stored energy; archived months are immutable and return `updated: false`. Correcting the most recent charge also updates the last-charge values of the sensors and the card. Returns the corrected record. |
 | `ems_home.export_history` | Required `format: csv` or `json`; optional `entry_id`, `start`, `end`. Exports matching individual sessions without pagination. Returns `path` (private file), `url` (signed link, five minutes), `expires_at`, `rows`, `skipped` and `warnings`. Without `entry_id`, combines loaded entries. |
