@@ -21,7 +21,8 @@ still expose these names. Treat them as personal data.
 
 **Estimated, not billing-grade:** energy is integrated from sampled power, not
 read from a certified session meter. The grid/PV split is also an estimate; battery
-discharge counts as own generation. Records and aggregate sensors carry
+discharge counts as own generation, unless
+[only direct solar power counts](card.md#direct-solar-only). Records and aggregate sensors carry
 `estimated: true`. Gaps, restarts and suspicious timestamps are flagged, but energy
 from periods without readings cannot be reconstructed. Prices are snapshots at
 completion: changing a tariff does not recalculate old sessions.

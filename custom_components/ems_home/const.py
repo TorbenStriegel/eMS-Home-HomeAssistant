@@ -12,6 +12,10 @@ CONF_ENABLE_SMART_METER = "enable_smart_meter_stream"
 CONF_ENABLE_EVSE = "enable_evse_stream"
 CONF_PV_POWER_ENTITY = "pv_power_entity"
 CONF_BATTERY_POWER_ENTITY = "battery_power_entity"
+#: Only what the PV sensor reports counts as own energy; the house battery is
+#: priced like grid energy. Off: battery discharge counts like PV.
+CONF_PV_ONLY_SAVINGS = "pv_only_savings"
+DEFAULT_PV_ONLY_SAVINGS = False
 CONF_MIN_CYCLE_POWER = "min_cycle_power"
 CONF_MIN_CYCLE_SECONDS = "min_cycle_seconds"
 CONF_NOISE_FLOOR = "noise_floor"

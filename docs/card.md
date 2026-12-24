@@ -129,11 +129,25 @@ meter alone:
 |---|---|
 | `pv_power_entity` | PV production in W or kW |
 | `battery_power_entity` | battery power, **positive while discharging** |
+| `pv_only_savings` | *Count only direct solar power as savings*, off by default |
 
 Battery discharge counts as own generation, exactly like PV – a car charged from
 the house battery is not grid energy. Without these sensors the split falls back
 to the meter alone. Even with them it stays an estimate: only the meter knows how
 much really came through the grid connection.
+
+<a id="direct-solar-only"></a>
+**Not counting the house battery as savings.** Turn on *Count only direct solar power as
+savings* (since 1.5.1) if energy from the battery should cost the grid price, for example
+because the car empties a battery the house needs at night. Then only what the PV sensor
+reports at that moment is solar energy. Everything else counts as grid energy, so the
+grid figure of a charge can be higher than what the meter imported.
+
+Clearing the battery sensor does not do the same: a discharging battery lowers the import
+at the meter, and the difference still counts as own energy. With the switch on, the
+battery sensor changes nothing in the split, so you can leave it set. A PV sensor is
+required; while it is unavailable, the energy counts as grid. Stored charges keep the
+split they were recorded with.
 
 With two eMS Home entries in one Home Assistant the card picks the first device it
 finds; set `entities:` in the card configuration to choose explicitly.

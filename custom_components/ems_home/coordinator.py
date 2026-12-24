@@ -217,6 +217,7 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         history=None,
         live_update_interval: float | None = None,
         wallbox: str | None = None,
+        pv_only_savings: bool = False,
     ) -> None:
         self.debug_logging = debug_logging
         if live_update_interval is not None:
@@ -251,6 +252,8 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         self._history = history
         self.pv_power_entity = pv_power_entity
         self.battery_power_entity = battery_power_entity
+        #: Optional: only direct PV counts as own energy, the battery as grid.
+        self.pv_only_savings = pv_only_savings
         self.grid_price = grid_price
         self.pv_price = pv_price
         self._last_session: dict = {}
@@ -1042,6 +1045,13 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
 
     def _grid_share_kw(self, power_kw: float) -> float | None:
         """How much of the car's draw came from the grid, or None if unknown."""
+        if getattr(self, "pv_only_savings", False):
+            # Only what the PV sensor reports right now is own energy. No meter cap:
+            # a discharging house battery lowers the import, so the cap would book its
+            # energy as solar again. Without a PV reading the callers count it as grid.
+            pv_kw = self._entity_power_kw(getattr(self, "pv_power_entity", None))
+            return None if pv_kw is None else max(power_kw - max(pv_kw, 0.0), 0.0)
+
         self_kw = self._self_supply_kw()
         meter_kw = self._current_grid_kw()
 

@@ -52,7 +52,9 @@ itself.
 The numbers come from the wallbox's power readings. Session energy is integrated from
 them once per poll; the grid/solar split is computed from your meter and PV sensors at
 the same moments, and when a source is unknown the energy counts as grid, so the
-integration never invents savings. Cost is that energy times the tariff. All of it
+integration never invents savings. A discharging house battery counts like solar power by
+default; an [option](card.md#direct-solar-only) prices it like grid energy instead. Cost
+is that energy times the tariff. All of it
 carries the polling interval's error and the meter's resolution, and nothing more.
 
 The integration itself goes nowhere else: its HTTP and WebSocket connections target the

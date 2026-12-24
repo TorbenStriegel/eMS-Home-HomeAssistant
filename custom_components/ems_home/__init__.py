@@ -56,9 +56,11 @@ from .const import (
     DEFAULT_MIN_CYCLE_POWER,
     DEFAULT_MIN_CYCLE_SECONDS,
     DEFAULT_NOISE_FLOOR,
+    CONF_PV_ONLY_SAVINGS,
     CONF_PV_POWER_ENTITY,
     CARD_FILENAME,
     DEFAULT_GRID_PRICE,
+    DEFAULT_PV_ONLY_SAVINGS,
     DEFAULT_PV_PRICE,
     CARD_URL,
     CONF_ENABLE_EVSE,
@@ -237,6 +239,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         or None,
         pv_power_entity=options.get(CONF_PV_POWER_ENTITY) or None,
         battery_power_entity=options.get(CONF_BATTERY_POWER_ENTITY) or None,
+        pv_only_savings=bool(
+            options.get(CONF_PV_ONLY_SAVINGS, DEFAULT_PV_ONLY_SAVINGS)
+        ),
         grid_price=_price_option(options, CONF_GRID_PRICE, DEFAULT_GRID_PRICE),
         pv_price=_price_option(options, CONF_PV_PRICE, DEFAULT_PV_PRICE),
         live_update_interval=_option_float(

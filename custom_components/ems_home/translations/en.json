@@ -73,6 +73,7 @@
           "pv_price": "Value of your own PV energy (€/kWh)",
           "pv_power_entity": "PV production (sensor, optional)",
           "battery_power_entity": "Battery discharge (sensor, optional)",
+          "pv_only_savings": "Count only direct solar power as savings",
           "debug_logging": "Verbose logging (debug)",
           "vehicle_entity": "Vehicle sensor (optional)"
         },
@@ -187,7 +188,8 @@
           "enable_evse_stream": "Receive live wallbox readings. Disabling this makes stream-dependent wallbox sensors unavailable.",
           "wallbox": "Only shown when several wallboxes are connected to this eMS Home. The wallbox entities and the charge detection follow this box. Automatic: the first box that reports a serial number.",
           "pv_power_entity": "What your solar array produces right now, in W or kW – e.g. sensor.solar_power_total_w. Improves the grid/PV split.",
-          "battery_power_entity": "What the battery delivers right now, in W or kW – e.g. sensor.battery_discharge_power_w. Positive while discharging; negative values (charging) are ignored.",
+          "battery_power_entity": "What the battery delivers right now, in W or kW – e.g. sensor.battery_discharge_power_w. Positive while discharging; negative values (charging) are ignored. Counts like solar energy, unless the switch below is on.",
+          "pv_only_savings": "Off: energy from the house battery counts like solar energy. On: only what the PV sensor reports at that moment is solar energy; everything else, including the house battery, counts as grid energy at the grid price. Needs the PV sensor. Applies from now on, stored charges stay as they are.",
           "grid_price": "Prefilled with 0,35 €/kWh. Clear the field to switch the cost calculation off.",
           "pv_price": "0 = your own solar energy counts as free",
           "debug_logging": "Writes the state of both streams on every third poll that succeeds (about once a minute at the default 20 s interval) and every detail it receives to the log. Useful when the connection drops, but costs CPU and fills the log. Default: off. It also stores the stream counters on the two live stream sensors and the wallbox's own session time on the charging energy sensor. These change every few seconds and grow the database, so switch it off again after troubleshooting.",
@@ -197,7 +199,8 @@
     },
     "error": {
       "auto_needs_source": "Choose a grid export sensor, otherwise the automatic has nothing to watch.",
-      "auto_bad_thresholds": "The battery level of path 2 must be lower than the level of path 1."
+      "auto_bad_thresholds": "The battery level of path 2 must be lower than the level of path 1.",
+      "pv_only_needs_pv": "Choose the PV production sensor: without it the integration cannot tell solar energy from the house battery."
     }
   },
   "entity": {

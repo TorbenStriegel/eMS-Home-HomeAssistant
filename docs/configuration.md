@@ -40,12 +40,13 @@ detection*, *Notifications*, *Charging history*) keep the dialog short.
 | Grid price | €/kWh for grid energy. **Empty the field to switch the cost calculation off** | `0,35` |
 | Value of own PV | €/kWh for your own solar energy (feed-in tariff or opportunity cost). `0` = free | `0` |
 
-**Optional sensors** – all three are optional; without them the integration still works
+**Optional sensors** – all of them are optional; without them the integration still works
 
 | Option | What it is used for |
 |---|---|
 | PV production | `sensor.solar_power_total_w` – makes the grid/PV split of a charge more accurate |
-| Battery discharge | `sensor.battery_discharge_power_w` (positive while discharging) – counts as own generation, like PV |
+| Battery discharge | `sensor.battery_discharge_power_w` (positive while discharging) – counts as own generation, like PV, unless the switch below is on |
+| Count only direct solar power as savings | A switch, off by default. On: only what the PV sensor reports counts as solar energy, the house battery is priced like grid energy. Needs the PV sensor ([details](card.md#direct-solar-only)) |
 | Vehicle | `sensor.aktuelles_ladefahrzeug` – the car's name appears on the card (finished banner) and in notifications, and each charge is filed under it in the history |
 
 **Several cars.** With a name per charge, the [card per car](history.md#cost-per-car)

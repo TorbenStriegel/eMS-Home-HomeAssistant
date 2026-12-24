@@ -70,6 +70,7 @@ from .const import (
     CONF_HISTORY_RETENTION_MONTHS,
     DEFAULT_HISTORY_ENABLED,
     DEFAULT_HISTORY_RETENTION_MONTHS,
+    CONF_PV_ONLY_SAVINGS,
     CONF_PV_POWER_ENTITY,
     CONF_PV_PRICE,
     DEFAULT_GRID_PRICE,
@@ -79,6 +80,7 @@ from .const import (
     DEFAULT_MIN_CYCLE_SECONDS,
     DEFAULT_IDLE_END_SECONDS,
     DEFAULT_NOISE_FLOOR,
+    DEFAULT_PV_ONLY_SAVINGS,
     DEFAULT_PV_PRICE,
     CONF_HOST,
     CONF_PASSWORD,
@@ -307,6 +309,15 @@ class EMSHomeOptionsFlow(OptionsFlow):
                 errors["base"] = "auto_needs_source"
             elif int(auto[CONF_AUTO_SOC_MIN]) >= int(auto[CONF_AUTO_SOC_FULL]):
                 errors["base"] = "auto_bad_thresholds"
+            pv_only = bool(
+                user_input.get(
+                    CONF_PV_ONLY_SAVINGS,
+                    entry.options.get(CONF_PV_ONLY_SAVINGS, DEFAULT_PV_ONLY_SAVINGS),
+                )
+            )
+            if pv_only and not user_input.get(CONF_PV_POWER_ENTITY):
+                # Without the sensor every charge would silently count as grid energy.
+                errors[CONF_PV_POWER_ENTITY] = "pv_only_needs_pv"
             send_test = bool(notify.pop(CONF_NOTIFY_TEST, False))
             data = {
                 CONF_MIN_CYCLE_POWER: tuning.get(
@@ -352,6 +363,7 @@ class EMSHomeOptionsFlow(OptionsFlow):
                 CONF_PV_POWER_ENTITY: user_input.get(CONF_PV_POWER_ENTITY) or None,
                 CONF_BATTERY_POWER_ENTITY: user_input.get(CONF_BATTERY_POWER_ENTITY)
                 or None,
+                CONF_PV_ONLY_SAVINGS: pv_only,
                 CONF_VEHICLE_ENTITY: _vehicle_input(user_input, entry),
                 # The form always shows a value, so a missing key means the
                 # field was cleared: costs are switched off.
@@ -787,6 +799,12 @@ def options_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
             ): vol.Any(
                 None, selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
             ),
+            vol.Optional(
+                CONF_PV_ONLY_SAVINGS,
+                default=bool(
+                    entry.options.get(CONF_PV_ONLY_SAVINGS, DEFAULT_PV_ONLY_SAVINGS)
+                ),
+            ): bool,
             vol.Optional("tuning"): section(
                 vol.Schema(
                     {
