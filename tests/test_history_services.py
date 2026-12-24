@@ -1354,3 +1354,148 @@ def test_rolling_window_is_validated(tmp_path):
             await call(hass, period="week", window="sliding")
 
     asyncio.run(run())
+
+
+# --- One row per car -------------------------------------------------------
+
+
+def _rows(result):
+    return {row["vehicle"]: row for row in result["vehicle_totals"]}
+
+
+def _rows_add_up(result):
+    totals = result["totals"]
+    for key in ("sessions", "energy_kwh", "energy_grid_kwh", "energy_pv_kwh", "priced_sessions"):
+        assert sum(row[key] for row in result["vehicle_totals"]) == pytest.approx(totals[key]), key
+    for key in ("cost", "saved"):
+        known = [row[key] for row in result["vehicle_totals"] if row[key] is not None]
+        assert (sum(known) if known else None) == (
+            totals[key] if totals[key] is None else pytest.approx(totals[key])), key
+    return True
+
+
+def _garage():
+    return [
+        record("seat", started_at="2026-11-20T10:00:00+00:00", vehicle="Seat"),
+        record("benz", started_at="2026-11-21T10:00:00+00:00", vehicle="Mercedes",
+               energy_wh=20000, grid_wh=15000, cost=6.0, saved=1.5),
+        record("benz-unpriced", started_at="2026-11-22T10:00:00+00:00", vehicle="Mercedes",
+               energy_wh=5000, grid_wh=5000, cost=None, saved=None),
+        record("guest", started_at="2026-11-22T12:00:00+00:00", vehicle=None),
+        record("old", started_at="2026-03-02T10:00:00+00:00", vehicle="KIA EV6", energy_wh=50000),
+    ]
+
+
+@pytest.mark.parametrize("window", ["rolling", "calendar"])
+@pytest.mark.parametrize("period", ["week", "month", "year", "total"])
+def test_vehicle_rows_always_add_up_to_the_totals(tmp_path, period, window):
+    async def run():
+        hass, _ = await setup(tmp_path, _garage())
+        result = await call(hass, period=period, window=window)
+        # The cars do not change with the period; charges without a name come last.
+        assert [row["vehicle"] for row in result["vehicle_totals"]] == ["KIA EV6", "Mercedes", "Seat", None]
+        assert _rows_add_up(result)
+
+    asyncio.run(run())
+
+
+def test_vehicle_rows_carry_split_money_and_price(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, _garage())
+        rows = _rows(await call(hass, period="week", window="rolling"))
+        benz = rows["Mercedes"]
+        assert (benz["sessions"], benz["energy_kwh"], benz["energy_grid_kwh"], benz["energy_pv_kwh"]) == (
+            2, 25.0, 20.0, 5.0)
+        # The unpriced charge counts as energy, but not into the average price.
+        assert (benz["cost"], benz["saved"], benz["priced_sessions"], benz["price_per_kwh"]) == (6.0, 1.5, 1, 0.3)
+        assert rows["KIA EV6"]["sessions"] == 0 and rows["KIA EV6"]["cost"] is None
+
+    asyncio.run(run())
+
+
+def test_vehicle_rows_ignore_the_vehicle_filter(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path, _garage())
+        everything = await call(hass, period="week", window="rolling")
+        filtered = await call(hass, period="week", window="rolling", vehicle="Seat")
+        assert filtered["vehicle_totals"] == everything["vehicle_totals"]
+        assert filtered["totals"]["sessions"] == 1
+
+    asyncio.run(run())
+
+
+def test_vehicle_rows_include_archived_months_and_their_unnamed_rest(tmp_path):
+    async def run():
+        hass, coordinator = await setup(tmp_path, [record("seat")])
+        coordinator._history._other["archive"] = {"2021-03": {
+            "count": 3, "energy_wh": 30000, "grid_wh": 21000, "duration_s": 9000,
+            "min_wh": 5000, "max_wh": 15000, "cost": 7.5, "saved": 2.0,
+            "priced_sessions": 3, "saved_sessions": 3, "priced_energy_wh": 30000,
+            "by_vehicle": {"Old Seat": {
+                "count": 2, "energy_wh": 25000, "grid_wh": 17000, "duration_s": 7000,
+                "min_wh": 10000, "max_wh": 15000, "cost": 6.0, "saved": 1.5,
+                "priced_sessions": 2, "saved_sessions": 2, "priced_energy_wh": 25000,
+            }},
+        }}
+        result = await call(hass, period="total", window="rolling")
+        rows = _rows(result)
+        assert list(rows) == ["Old Seat", "Seat", None] and _rows_add_up(result)
+        rest = rows[None]
+        assert (rest["sessions"], rest["energy_kwh"], rest["cost"], rest["saved"], rest["price_per_kwh"]) == (
+            1, 5.0, 1.5, 0.5, 0.3)
+        # Outside the window the archived cars stay in the list with nothing charged.
+        week = _rows(await call(hass, period="week", window="rolling"))
+        assert week["Old Seat"]["sessions"] == 0 and week[None]["sessions"] == 0
+
+    asyncio.run(run())
+
+
+def test_vehicle_rows_have_no_unnamed_row_when_every_charge_has_a_car(tmp_path):
+    async def run():
+        hass, _ = await setup(tmp_path)
+        assert [row["vehicle"] for row in (await call(hass, period="month"))["vehicle_totals"]] == ["Seat"]
+
+    asyncio.run(run())
+
+
+# --- A correction reaches the snapshot of the last charge --------------------
+
+
+def _with_last_charge(coordinator):
+    entry = deepcopy(coordinator._history.sessions[0])
+    coordinator._pending_record = entry
+    coordinator._last_session = {
+        "energy_kwh": 8.0, "energy_grid_kwh": 6.0, "energy_pv_kwh": 2.0, "duration_min": 60.0,
+        "vehicle": "Seat", "cost": 2.1, "saved": 0.7,
+    }
+    coordinator.data = SimpleNamespace(last_session=dict(coordinator._last_session))
+    return entry
+
+
+def test_correcting_the_last_charge_updates_its_snapshot(tmp_path):
+    async def run():
+        hass, coordinator = await setup(tmp_path)
+        entry = _with_last_charge(coordinator)
+        await call(hass, "update_session", session_id=entry["id"], vehicle="KIA EV6", grid_price=0.4)
+        session = coordinator.data.last_session
+        assert session["vehicle"] == "KIA EV6" and session["energy_kwh"] == 8.0
+        stored = coordinator._history.sessions[0]
+        assert (session["cost"], session["saved"]) == (stored["cost"], stored["saved"])
+        assert coordinator._last_session == session
+        # The crash repair must not write the old car back into the history.
+        assert coordinator._pending_record["vehicle"] == "KIA EV6"
+
+    asyncio.run(run())
+
+
+def test_correcting_an_older_charge_leaves_the_last_one_alone(tmp_path):
+    async def run():
+        hass, coordinator = await setup(tmp_path, [
+            record("last"), record("older", started_at="2026-11-20T10:00:00+00:00")])
+        _with_last_charge(coordinator)
+        coordinator._pending_record = record("last")
+        before = dict(coordinator._last_session)
+        await call(hass, "update_session", session_id="older", vehicle="KIA EV6")
+        assert coordinator._last_session == before and coordinator.data.last_session == before
+
+    asyncio.run(run())

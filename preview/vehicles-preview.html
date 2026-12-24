@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>eMS Home – Ladekosten pro Auto</title>
+<!-- ?theme=light|dark  ?w=<px>  ?metric=cost|energy  ?period=…  ?cars=A,B  ?compare=1 (history chart beside it) -->
+<style>
+  body { margin: 0; padding: 14px; font-family: Roboto, "Helvetica Neue", Arial, sans-serif; background: var(--page);
+    display: flex; gap: 14px; align-items: flex-start; }
+  ha-card { background: var(--ha-card-background); border: 1px solid var(--divider-color); border-radius: 12px; }
+  body > * { flex: none; }
+</style>
+</head>
+<body>
+<script type="module">
+const params = new URLSearchParams(location.search);
+const dark = params.get("theme") !== "light";
+const theme = dark
+  ? {"--page": "#111111", "--primary-color": "#03a9f4", "--accent-color": "#ff9800", "--success-color": "#43a047", "--error-color": "#db4437",
+     "--primary-text-color": "#e1e1e1", "--secondary-text-color": "#9b9b9b", "--divider-color": "rgba(225,225,225,.12)", "--ha-card-background": "#1c1c1c"}
+  : {"--page": "#fafafa", "--primary-color": "#03a9f4", "--accent-color": "#ff9800", "--success-color": "#43a047", "--error-color": "#db4437",
+     "--primary-text-color": "#212121", "--secondary-text-color": "#727272", "--divider-color": "rgba(0,0,0,.12)", "--ha-card-background": "#ffffff"};
+for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(name, value);
+
+const car = (vehicle, sessions, grid, pv, cost, saved) => ({vehicle, sessions, energy_kwh: grid + pv, energy_grid_kwh: grid,
+  energy_pv_kwh: pv, cost, saved, priced_sessions: sessions, price_per_kwh: cost / (grid + pv), duration_min: 0});
+// Made-up figures: three cars, one of them mostly on the roof.
+const cars = [car("Fiat 500e", 9, 41.2, 58.9, 14.42, 20.62), car("Tesla Model Y", 11, 268.4, 61.3, 93.94, 21.46), car("VW ID.3", 7, 122.6, 47.8, 42.91, 16.73)];
+const today = new Date();
+const buckets = Array.from({length: 30}, (_, n) => {
+  const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29 + n, 12);
+  const on = n % 3 !== 1, grid = on ? 8 + n * 7 % 19 : 0, pv = on ? 2 + n * 5 % 9 : 0;
+  return {day: date.toISOString().slice(0, 10), key: date.toISOString().slice(0, 10), sessions: on ? 1 : 0, energy_kwh: grid + pv,
+    energy_grid_kwh: grid, energy_pv_kwh: pv, cost: on ? grid * .35 : null, saved: on ? pv * .35 : null, current: n === 29, future: false};
+});
+const total = key => cars.reduce((sum, row) => sum + row[key], 0);
+const hass = {themes: {darkMode: dark}, language: "de", locale: {language: "de-DE"}, states: {}, entities: {},
+  callWS: async () => ({response: {sessions: [], count: 0, months: [], buckets, vehicle_totals: cars, vehicles: cars.map(row => row.vehicle),
+    range: {}, totals: {sessions: total("sessions"), energy_kwh: total("energy_kwh"), cost: total("cost"), saved: total("saved"), avg_kwh: total("energy_kwh") / total("sessions")}}})};
+for (const period of ["week", "month", "year", "total"]) {
+  const id = `sensor.ems_home_history_${period}`;
+  hass.states[id] = {entity_id: id, state: "1", attributes: {}};
+  hass.entities[id] = {entity_id: id, platform: "ems_home", device_id: "dev", translation_key: `history_${period}`};
+}
+customElements.define("ha-card", class extends HTMLElement {});
+await import("../custom_components/ems_home/frontend/ems-home-history-cards.js");
+const add = (tag, config) => {
+  const card = document.createElement(tag);
+  card.style.width = `${params.get("w") || 420}px`;
+  card.setConfig(config);
+  document.body.appendChild(card);
+  card.hass = hass;
+  // ha-card lives in the shadow root, so the page style above does not reach it.
+  card.shadowRoot.querySelector("ha-card").style.cssText = "background:var(--ha-card-background);border:1px solid var(--divider-color);border-radius:12px";
+};
+const config = {period: params.get("period") || "month", metric: params.get("metric") || "cost"};
+add("ems-home-vehicle-card", {...config, ...(params.get("cars") ? {vehicles: params.get("cars").split(",")} : {})});
+if (params.get("compare")) add("ems-home-history-chart", config);
+</script>
+</body>
+</html>

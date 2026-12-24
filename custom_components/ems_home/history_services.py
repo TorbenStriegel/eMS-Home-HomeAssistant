@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, cal
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
-from .aggregate import merge_archives, period_bounds, summarise
+from .aggregate import merge_archives, period_bounds, summarise, unnamed_share
 from .const import DATA_COORDINATOR, DOMAIN
 from .export import async_cleanup, async_create_export
 from .history import parse_utc
@@ -337,6 +337,51 @@ def _window_totals(sessions, archives, period, window, vehicle=None):
     return totals, vehicles, start, end
 
 
+#: What a comparison of cars needs; averages over all charges stay in ``totals``.
+VEHICLE_FIELDS = (
+    "sessions", "energy_kwh", "energy_grid_kwh", "energy_pv_kwh", "cost", "saved",
+    "priced_sessions", "price_per_kwh", "duration_min",
+)
+
+
+def _named(session):
+    vehicle = session.get("vehicle")
+    return isinstance(vehicle, str) and bool(vehicle.strip())
+
+
+def _vehicle_totals(sessions, archives, period, window):
+    """One row per car for the same window as ``totals``, whatever the vehicle filter.
+
+    Every car that ever charged gets a row, also without a charge in this window, so a
+    comparison does not change its members with the period. Charges without a name are
+    the last row (``vehicle: None``): the rows always add up to the whole.
+    """
+    start, end = _window_bounds(period, window, dt_util.now())
+    daily = window == "rolling" and period in ROLLING_DAYS
+    names = {session["vehicle"] for session in sessions if _named(session)}
+    names.update(
+        name for archive in archives for bucket in archive.values()
+        for name in (bucket.get("by_vehicle") or {}) if name.strip()
+    )
+
+    def row(vehicle, chosen, narrowed):
+        totals = summarise(chosen, start, end,
+                           archive=None if daily else merge_archives(narrowed))
+        return {"vehicle": vehicle, **{key: totals[key] for key in VEHICLE_FIELDS}}
+
+    rows = [row(name, *_for_vehicle(sessions, archives, name))
+            for name in sorted(names, key=str.casefold)]
+    unnamed = [session for session in sessions if not _named(session)]
+    rest = [
+        {month: share for month, bucket in archive.items()
+         if (share := unnamed_share(bucket))["count"]}
+        for archive in archives
+    ]
+    if unnamed or any(rest):
+        rows.append(row(None, unnamed, rest))
+    return rows
+
+
 def _calendar(sessions, archives, period, vehicle=None):
     """Buckets that cover exactly the KPI period: the chart and the figures agree.
 
@@ -591,6 +636,7 @@ def async_register_history_services(hass: HomeAssistant) -> None:
                           "end": end.isoformat() if end else None},
                 "totals": totals,
                 "vehicles": vehicles,
+                "vehicle_totals": _vehicle_totals(sessions, archives, period, window),
             }
             # Without explicit dates the list covers the same window as the chart.
             if "start" not in call.data and "end" not in call.data and start is not None:
@@ -649,6 +695,8 @@ def async_register_history_services(hass: HomeAssistant) -> None:
                     return {"updated": False}
                 # Period caches key on last_write_at, so persist before notifying.
                 await history.async_flush()
+                # The card's "last charge" is a separate snapshot of the same charge.
+                coordinator.async_apply_correction(merged)
                 coordinator.async_update_listeners()
                 return {"updated": True, "session": deepcopy(merged)}
         return {"updated": False}

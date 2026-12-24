@@ -53,6 +53,11 @@ export const STRINGS = {
     vehicle_saved: "Ersparnis pro Fahrzeug nicht verfügbar.", partial: "Kosten nur für Vorgänge mit gespeichertem Preis.",
     unavailable_history: "Historie ist derzeit nicht verfügbar.",
     target_error: "Historie nicht eindeutig zuordenbar. Zeitraum-Sensoren oder entry_id konfigurieren.",
+    cars: "Ladekosten pro Auto", cars_description: "Kosten und Energie je Auto, mit Auswahl der Autos und des Zeitraums.",
+    cars_energy: "Energie je Auto · {range}", cars_cost: "Kosten und Ersparnis je Auto · {range}",
+    cars_choose: "Autos auswählen", cars_none: "Kein Auto ausgewählt.", car_unnamed: "Ohne Fahrzeug",
+    car_session: "1 Vorgang", car_sessions: "{count} Vorgänge", car_price: "Ø {value} €/kWh",
+    car_saved: "{value} gespart", car_share_cost: "{value} % der Kosten", car_share_energy: "{value} % der Energie",
   },
   en: {
     history: "History", analysis: "Charging summary", cost: "Cost", saved: "saved",
@@ -107,16 +112,21 @@ export const STRINGS = {
     vehicle_saved: "Savings per vehicle are unavailable.", partial: "Costs only include sessions with a stored price.",
     unavailable_history: "History is currently unavailable.",
     target_error: "Cannot identify history unambiguously. Configure period sensors or entry_id.",
+    cars: "Charging cost per car", cars_description: "Cost and energy per car, with a choice of cars and period.",
+    cars_energy: "Energy per car · {range}", cars_cost: "Cost and savings per car · {range}",
+    cars_choose: "Choose cars", cars_none: "No car selected.", car_unnamed: "No vehicle",
+    car_session: "1 session", car_sessions: "{count} sessions", car_price: "Ø {value} €/kWh",
+    car_saved: "{value} saved", car_share_cost: "{value} % of the cost", car_share_energy: "{value} % of the energy",
   },
 };
 
 // Service data and vehicle names are untrusted, including in HTML attributes.
-const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({
+export const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 }[c]));
-const numeric = value => typeof value === "number" && Number.isFinite(value);
+export const numeric = value => typeof value === "number" && Number.isFinite(value);
 const PERIODS = ["week", "month", "year", "total"];
-const STYLES = `
+export const VIEW_STYLES = `
   .history-view {
     container-type: inline-size; padding: 16px; color: var(--primary-text-color);
     /* #03a9f4 only reaches 2,63:1 on white; the darker tone reaches 4,8:1. */
@@ -371,7 +381,7 @@ export class HistoryView {
     this.panel = document.createElement("section");
     this.panel.className = "history-view";
     this.style = document.createElement("style");
-    this.style.textContent = STYLES;
+    this.style.textContent = VIEW_STYLES;
     this.card.shadowRoot.appendChild(this.style);
     (this.normal?.parentNode || this.card.shadowRoot.querySelector("ha-card")).appendChild(this.panel);
     this.panel.innerHTML = `

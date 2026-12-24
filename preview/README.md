@@ -26,4 +26,5 @@ next to `select.ems_home_charge_mode`) and checks that
 - a mode click reaches `select.select_option` on the select entity,
 - a state update patches values instead of rebuilding the DOM,
 - grid power is throttled to 5 s while charging power stays live,
+- the card per car adds up, keeps its choice and fits narrow cards,
 - locked mode hides flow and figures, PV/hybrid show "PV + Netz".

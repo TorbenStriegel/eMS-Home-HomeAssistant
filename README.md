@@ -28,7 +28,7 @@ every option, entity and service.
 - 🎨 **Bundled card** – `custom:ems-home-card` with an animated energy flow (no manual resource setup)
 - 🔄 **Automatic reconnection** – WebSocket reconnect with backoff, keep-alive pings, handshake and read timeouts
 - 💸 **Costs per charge** – grid/PV split, cost and saving per cycle, with the counterfactual on the card
-- 📊 **Charging history** – local session storage, four period sensors, an in-card history view, private CSV/JSON export and monthly archiving
+- 📊 **Charging history** – local session storage, four period sensors, an in-card history view, cost and energy per car, private CSV/JSON export and monthly archiving
 - 🔔 **Notifications & events** – `ems_home_charging_started` / `_finished` for automations, or a built-in push; plus services to test both without a charge
 - 🔐 **OAuth2** – automatic token management and renewal
 

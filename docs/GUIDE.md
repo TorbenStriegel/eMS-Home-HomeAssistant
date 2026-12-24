@@ -398,9 +398,14 @@ metric: cost         # energy (default) or cost
 show_sessions: true  # the list is off by default here
 ```
 
+Several cars? `custom:ems-home-vehicle-card` puts the cost and energy of each car side by
+side for the chosen period, with a button per car to switch it on or off
+([details](history.md#cost-per-car)).
+
 The list is newest first, twenty rows at a time. Expand a row for the details. Deleting
 a charge asks for confirmation and updates the totals; it does not change the
-last-charge snapshot on the card, and it never touches the wallbox.
+last-charge snapshot on the card, and it never touches the wallbox. Correcting the most
+recent charge does update that snapshot.
 
 Each session stores the price that was valid when it ended. If you change a tariff in
 the options later, old sessions keep their old price. That is deliberate: otherwise

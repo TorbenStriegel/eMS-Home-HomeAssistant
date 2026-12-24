@@ -532,6 +532,29 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         if history is not None:
             history.upsert(record)
 
+    @callback
+    def async_apply_correction(self, record: dict) -> bool:
+        """Carry a corrected history entry over to the snapshot of the last charge.
+
+        The session sensors and the card read that snapshot, so a corrected car or
+        tariff would otherwise keep its old value there until the next charge ends.
+        Only the last finished charge has one; every other entry is history only.
+        """
+        pending = getattr(self, "_pending_record", None)
+        if not self._last_session or not pending or pending.get("id") != record.get("id"):
+            return False
+        self._pending_record = {**pending, **record}
+        session = {**self._last_session, "vehicle": record.get("vehicle")}
+        for key in ("cost", "saved"):
+            session.pop(key, None)
+            if record.get(key) is not None:
+                session[key] = record[key]
+        self._last_session = session
+        if self.data is not None:
+            self.data.last_session = dict(session)
+        self._persist_session(force=True)
+        return True
+
     async def async_flush_history(self) -> None:
         """Force pending history writes (unload / reload)."""
         history = getattr(self, "_history", None)

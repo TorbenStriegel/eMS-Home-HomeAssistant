@@ -2,7 +2,7 @@
 // The view module is imported with the same cache-busting query this module was
 // loaded with, so an update cannot leave an old view behind for four hours.
 const _version = new URL(import.meta.url).searchParams.get("v");
-const {HistoryView, STRINGS} = await import(
+const {HistoryView, STRINGS, VIEW_STYLES, esc, numeric} = await import(
   `./ems-home-history.js${_version ? `?v=${encodeURIComponent(_version)}` : ""}`
 );
 
@@ -145,12 +145,290 @@ class HistoryCard extends HTMLElement {
   static getStubConfig() { return {period: "month", layout: "full", metric: "energy"}; }
 }
 
+const CAR_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M5,11L6.5,6.5H17.5L19,11M17.5,16A1.5,1.5 0 0,1 16,14.5A1.5,1.5 0 0,1 17.5,13A1.5,1.5 0 0,1 19,14.5A1.5,1.5 0 0,1 17.5,16M6.5,16A1.5,1.5 0 0,1 5,14.5A1.5,1.5 0 0,1 6.5,13A1.5,1.5 0 0,1 8,14.5A1.5,1.5 0 0,1 6.5,16M18.92,6C18.72,5.42 18.16,5 17.5,5H6.5C5.84,5 5.28,5.42 5.08,6L3,12V20A1,1 0 0,0 4,21H5A1,1 0 0,0 6,20V19H18V20A1,1 0 0,0 19,21H20A1,1 0 0,0 21,20V12L18.92,6Z"/></svg>`;
+
+const CAR_STYLES = `
+  .history-view.cars-view figure { margin-bottom: 0; }
+  .history-view .cars-choice { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .history-view .cars-choice button {
+    display: inline-flex; align-items: center; gap: 6px; border-radius: 22px; max-width: 100%;
+    overflow-wrap: anywhere; text-align: start;
+  }
+  .history-view .cars-choice button::before {
+    content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; box-sizing: border-box;
+    border: 2px solid var(--secondary-text-color);
+  }
+  .history-view .cars-choice button[aria-pressed="true"]::before { border-color: var(--history-bar); background: var(--history-bar); }
+  .history-view .cars-choice button[aria-pressed="false"] { color: var(--secondary-text-color); }
+  .history-view .cars-list { list-style: none; margin: 0; padding: 0; }
+  .history-view .cars-row {
+    display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 2px 12px; align-items: center;
+    padding: 12px 0; border-top: 1px solid var(--divider-color);
+  }
+  .history-view .cars-icon {
+    display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; color: var(--history-bar);
+    background: color-mix(in srgb, var(--history-bar) 14%, transparent);
+  }
+  .history-view .cars-name { font-size: .95rem; font-weight: 600; overflow-wrap: anywhere; }
+  .history-view .cars-name small { display: block; font-weight: 400; line-height: 1.4; }
+  .history-view .cars-values { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .history-view .cars-values b { display: block; font-size: 1.15rem; font-weight: 600; line-height: 1.25; }
+  .history-view .cars-values span { display: block; font-size: .85rem; color: var(--secondary-text-color); }
+  .history-view .cars-share { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .history-view .cars-track {
+    flex: 1 1 auto; min-width: 0; height: 10px; border-radius: 5px; overflow: hidden;
+    background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+  }
+  .history-view .cars-bar { display: flex; height: 100%; border-radius: 5px; overflow: hidden; }
+  .history-view .cars-bar .history-avoided { border: 0; }
+  .history-view .cars-share small { flex: none; min-width: 2.6em; text-align: end; font-variant-numeric: tabular-nums; }
+  .history-view .cars-row[data-idle] .cars-icon { color: var(--secondary-text-color);
+    background: color-mix(in srgb, var(--secondary-text-color) 14%, transparent); }
+  .history-view [data-status]:empty { display: none; }
+`;
+
+/** Cost and energy per car: the period tabs, figures and bar language of the history. */
+class VehicleView extends HistoryView {
+  constructor(card, options = {}) {
+    super(card, options);
+    this.metric = options.metric === "energy" ? "energy" : "cost";
+    this.preset = options.vehicles?.length ? options.vehicles : null;
+    this.choice = new Map();  // taps in the card; the configured selection stays the default
+    this.rows = [];
+  }
+
+  /** A stable key per row; charges without a name have no vehicle. */
+  keyOf(row) { return row.vehicle ?? ""; }
+  nameOf(row) { return row.vehicle ?? this.t("car_unnamed"); }
+  isOn(row) {
+    const key = this.keyOf(row);
+    return this.choice.has(key) ? this.choice.get(key) : !this.preset || this.preset.includes(key);
+  }
+
+  open() {
+    this.panel = document.createElement("section");
+    this.panel.className = "history-view cars-view";
+    this.style = document.createElement("style");
+    this.style.textContent = VIEW_STYLES + CAR_STYLES;
+    this.card.shadowRoot.appendChild(this.style);
+    this.card.shadowRoot.querySelector("ha-card").appendChild(this.panel);
+    this.panel.innerHTML = `
+      <div class="history-head"><h2></h2>
+        <div class="history-periods" role="group" aria-label="${esc(this.t("history"))}">
+          ${["week", "month", "year", "total"].map(period => `<button data-period="${period}"></button>`).join("")}
+        </div></div>
+      <div class="cars-choice" role="group" aria-label="${esc(this.t("cars_choose"))}"></div>
+      <div class="history-kpis"></div>
+      <figure>
+        <div class="history-figure-head"><figcaption></figcaption>
+          <div class="history-metrics" role="group" aria-label="${esc(this.t("chart_unit"))}">
+            <button data-metric="energy" aria-label="${esc(this.t("unit_energy"))}">kWh</button>
+            <button data-metric="cost" aria-label="${esc(this.t("unit_cost"))}">€</button>
+          </div></div>
+        <ul class="cars-list" role="list"></ul>
+        <div class="history-legend"></div>
+        <div class="history-note" data-chart-note></div></figure>
+      <p data-status role="status"></p><button data-retry hidden></button>`;
+    this.panel.querySelectorAll("[data-period]").forEach(button => {
+      button.onclick = () => {
+        if (this.period === button.dataset.period) return;
+        this.period = button.dataset.period;
+        this.load();
+      };
+    });
+    this.panel.querySelectorAll("[data-metric]").forEach(button => {
+      button.onclick = () => { this.metric = button.dataset.metric; this.paint(); };
+    });
+    this.panel.querySelector(".cars-choice").onclick = event => {
+      const button = event.target.closest?.("[data-car]");
+      if (!button) return;
+      const row = this.rows[Number(button.dataset.car)];
+      this.choice.set(this.keyOf(row), !this.isOn(row));
+      this.paint();
+    };
+    this.panel.querySelector("[data-retry]").onclick = () => this.load();
+    this.update(false);
+    this.load();
+  }
+
+  update(refresh = true) {
+    if (this.closed || !this.panel) return;
+    this.source = this.sources();
+    this.panel.dataset.dark = this.card._hass?.themes?.darkMode ? "1" : "0";
+    const sensors = ["week", "month", "year", "total"].map(period => this.source[period]);
+    this.loadError = sensors.some(sensor => sensor?.attributes?.load_error);
+    this.unavailable = ["unavailable", "unknown"].includes(this.source[this.period]?.state);
+    // Any finished, corrected or deleted charge moves a period sensor.
+    const signature = JSON.stringify([this.source.entryId, this.card._hass?.locale?.language,
+      sensors.map(sensor => [sensor?.state, sensor?.attributes])]);
+    const changed = this.sourceSignature !== undefined && this.sourceSignature !== signature;
+    this.sourceSignature = signature;
+    this.paint();
+    if (refresh && changed) this.load();
+  }
+
+  async load() {
+    if (this.closed) return;
+    this.update(false);
+    const revision = ++this.revision;
+    this.error = null;
+    this.loading = !this.loadError && !this.unavailable;
+    if (this.loading && (!this.source.trusted || !this.source[this.period])) {
+      this.error = "target_error";
+      this.loading = false;
+    }
+    this.paint();
+    if (!this.loading) return;
+    const period = this.period;
+    const data = {limit: 1, offset: 0, period, window: this.window};
+    if (this.source.entryId) data.entry_id = this.source.entryId;
+    try {
+      const response = await this.service("get_history", data);
+      if (this.closed || revision !== this.revision) return;
+      if (!Array.isArray(response?.vehicle_totals)) throw new Error("Invalid history response");
+      this.rows = [...response.vehicle_totals];
+      // A configured car without any charge yet still gets its row, so a new car or a
+      // typing error is visible instead of silently missing.
+      for (const name of this.preset || []) {
+        if (!this.rows.some(row => this.keyOf(row) === name)) {
+          this.rows.push({vehicle: name, sessions: 0, energy_kwh: 0, energy_grid_kwh: 0, energy_pv_kwh: 0});
+        }
+      }
+      this.buckets = response.buckets || [];
+      this.answered = period;
+    } catch {
+      if (!this.closed && revision === this.revision) this.error = "error";
+    } finally {
+      if (!this.closed && revision === this.revision) { this.loading = false; this.paint(); }
+    }
+  }
+
+  /** An amount without a charge is a real zero; a charge without a price is unknown. */
+  amount(row, key) { return numeric(row[key]) ? row[key] : row.sessions ? null : 0; }
+
+  sum(rows, key) {
+    const known = rows.map(row => this.amount(row, key)).filter(numeric);
+    return known.length || !rows.length ? known.reduce((total, value) => total + value, 0) : null;
+  }
+
+  paint() {
+    const {panel} = this;
+    const set = (selector, html) => {
+      const node = panel.querySelector(selector);
+      if (node.innerHTML !== html) node.innerHTML = html;
+    };
+    const press = (selector, on) => panel.querySelectorAll(selector).forEach(button => {
+      button.setAttribute("aria-pressed", String(on(button)));
+    });
+    panel.querySelector("h2").textContent = this.options.title ?? this.t("cars");
+    panel.querySelectorAll("[data-period]").forEach(button => {
+      button.textContent = this.periodLabel(button.dataset.period);
+    });
+    press("[data-period]", button => button.dataset.period === this.period);
+    press("[data-metric]", button => button.dataset.metric === this.metric);
+
+    // Built only when the cars change, so a tap keeps the keyboard focus on its button.
+    const names = JSON.stringify(this.rows.map(row => this.nameOf(row)));
+    if (this.names !== names) {
+      this.names = names;
+      panel.querySelector(".cars-choice").innerHTML = this.rows.map((row, index) =>
+        `<button data-car="${index}">${esc(this.nameOf(row))}</button>`).join("");
+    }
+    panel.querySelector(".cars-choice").hidden = this.rows.length < 2;
+    press("[data-car]", button => this.isOn(this.rows[Number(button.dataset.car)]));
+
+    // Figures of another period must never stand under the new label.
+    const ready = this.answered === this.period && !this.loadError && !this.unavailable && !this.error;
+    const money = this.metric === "cost";
+    const shown = this.rows.filter(row => this.isOn(row));
+    const value = row => (money ? this.amount(row, "cost") : row.energy_kwh) || 0;
+    const length = row => value(row) + (money ? this.amount(row, "saved") || 0 : 0);
+    const whole = shown.reduce((total, row) => total + value(row), 0);
+    const longest = Math.max(0, ...shown.map(length));
+    if (ready) shown.sort((a, b) => value(b) - value(a));
+
+    set(".history-kpis", [
+      ["cost", this.t("kpi_cost"), this.money(this.sum(shown, "cost"))],
+      ["energy", this.t("kpi_energy"), this.fmt(this.sum(shown, "energy_kwh"), 1)],
+      ["saved", this.t("kpi_saved"), this.money(this.sum(shown, "saved"))],
+      ["sessions", this.t("sessions"), this.fmt(this.sum(shown, "sessions"), 0)],
+    ].map(([key, label, text]) => `<div class="history-kpi" data-kpi="${key}"><small>${esc(label)}</small><b>${
+      esc(ready ? text : "–")}</b></div>`).join(""));
+
+    set(".cars-list", shown.map(row => {
+      const cost = this.amount(row, "cost"), saved = this.amount(row, "saved");
+      const share = whole ? this.fmt(value(row) / whole * 100, 0) : null;
+      const details = !ready ? [] : !row.sessions ? [this.t("no_sessions")] : [
+        row.sessions === 1 ? this.t("car_session") : this.t("car_sessions").replace("{count}", this.fmt(row.sessions, 0)),
+        ...(money ? [
+          numeric(row.price_per_kwh) ? this.t("car_price").replace("{value}", this.fmt(row.price_per_kwh)) : "",
+          saved ? this.t("car_saved").replace("{value}", this.money(saved)) : "",
+        ] : [
+          `${this.t("grid")} ${this.fmt(row.energy_grid_kwh, 1)} kWh`, `${this.t("pv")} ${this.fmt(row.energy_pv_kwh, 1)} kWh`,
+        ]),
+      ].filter(Boolean).map(text => text.replaceAll(" ", "\u00a0"));  // wrap between facts, not inside one
+      const parts = money ? [["history-paid", cost], ["history-avoided", saved]]
+        : [["history-grid", row.energy_grid_kwh], ["history-pv", row.energy_pv_kwh]];
+      const bar = ready && longest ? `<div class="cars-bar" style="width:${(length(row) / longest * 100).toFixed(2)}%">${
+        parts.filter(([, part]) => part > 0).map(([name, part]) => `<div class="${name}" style="flex:${part} 1 0"></div>`).join("")}</div>` : "";
+      // One car alone is always 100 %, which says nothing.
+      const percent = ready && share !== null && shown.length > 1
+        ? `<small title="${esc(this.t(money ? "car_share_cost" : "car_share_energy").replace("{value}", share))}">${esc(share)} %</small>` : "";
+      return `<li class="cars-row"${ready && !row.sessions ? " data-idle" : ""}><span class="cars-icon">${CAR_ICON}</span>
+        <div class="cars-name">${esc(this.nameOf(row))}<small>${esc(details.join(" · ")) || "&nbsp;"}</small></div>
+        <div class="cars-values"><b>${esc(ready ? this.money(cost) : "–")}</b><span>${esc(ready ? `${this.fmt(row.energy_kwh, 1)} kWh` : "–")}</span></div>
+        <div class="cars-share"><div class="cars-track">${bar}</div>${percent}</div></li>`;
+    }).join(""));
+
+    const range = this.answered === this.period ? this.chartRange(this.buckets) : this.periodLabel();
+    panel.querySelector("figcaption").textContent = this.t(money ? "cars_cost" : "cars_energy").replace("{range}", range);
+    const legend = money ? [["paid", "paid"], ["avoided", "avoided"]] : [["grid", "grid"], ["pv", "pv"]];
+    set(".history-legend", shown.length ? legend.map(([key, name]) =>
+      `<span><i class="${name}"></i>${esc(this.t(key))}</span>`).join("") : "");
+    panel.querySelector("[data-chart-note]").textContent =
+      ready && shown.some(row => numeric(row.priced_sessions) && row.priced_sessions < row.sessions) ? this.t("partial") : "";
+
+    const status = panel.querySelector("[data-status]");
+    const failed = this.loadError ? "load_error" : this.unavailable ? "unavailable_history" : this.error;
+    status.textContent = failed ? this.t(failed) : this.loading ? this.t("loading")
+      : !this.rows.length ? this.t("empty") : !shown.length ? this.t("cars_none") : "";
+    status.classList.toggle("history-error", Boolean(failed));
+    const retry = panel.querySelector("[data-retry]");
+    retry.textContent = this.t("retry");
+    retry.hidden = !this.error;
+  }
+}
+
+class VehicleCard extends HistoryCard {
+  setConfig(config = {}) {
+    const {vehicles} = config;
+    if (vehicles !== undefined && (!Array.isArray(vehicles) || vehicles.some(name => typeof name !== "string"))) {
+      throw new Error("vehicles: list of names");
+    }
+    super.setConfig({metric: "cost", ...config});
+  }
+
+  _render() {
+    if (!this._hass || !this.isConnected || this._history) return;
+    this.shadowRoot.innerHTML = `<style>${STYLES}</style><ha-card></ha-card>`;
+    const {period, window, metric, title, vehicles} = this._config;
+    this._history = new VehicleView(this, {period, window, metric, title, vehicles});
+    this._history.open();
+  }
+
+  getCardSize() {
+    const height = this.shadowRoot.querySelector("ha-card")?.getBoundingClientRect().height;
+    return height ? Math.ceil(height / 50) : 8;
+  }
+  static getConfigElement() { return document.createElement("ems-home-vehicle-card-editor"); }
+  static getStubConfig() { return {period: "month", metric: "cost"}; }
+}
 
 const FIELD_LABELS = {
   de: {title: "Überschrift", period: "Startzeitraum", layout: "Darstellung",
        window: "Zeitfenster", rolling: "Rollierend (letzte 7/30 Tage, 12 Monate)",
        calendar: "Kalender (diese Woche, dieser Monat, dieses Jahr)",
-       months: "Monate im Diagramm", metric: "Diagramm zeigt", vehicle: "Fahrzeug (Vorauswahl)",
+       months: "Monate im Diagramm", metric: "Diagramm zeigt", vehicle: "Fahrzeug (Vorauswahl)", vehicles: "Autos (Vorauswahl)",
        entry_id: "Config Entry (nur bei mehreren Geräten)", energy: "Energie (kWh)", cost: "Kosten (€)",
        show_sessions: "Ladevorgänge auflisten (erweitert)",
        show_export: "CSV-Export in der Karte zeigen",
@@ -158,7 +436,7 @@ const FIELD_LABELS = {
   en: {title: "Title", period: "Initial period", layout: "Layout",
        window: "Time window", rolling: "Rolling (last 7/30 days, 12 months)",
        calendar: "Calendar (this week, this month, this year)",
-       months: "Months in the chart", metric: "Chart shows", vehicle: "Vehicle (preset)",
+       months: "Months in the chart", metric: "Chart shows", vehicle: "Vehicle (preset)", vehicles: "Cars (preset)",
        entry_id: "Config entry (several devices only)", energy: "Energy (kWh)", cost: "Cost (€)",
        show_sessions: "List charging sessions (advanced)",
        show_export: "Show the CSV export in the card",
@@ -181,7 +459,7 @@ class HistoryCardEditor extends HTMLElement {
   setConfig(config = {}) {
     // Effective defaults, or a fresh card's editor shows empty fields while the card
     // uses month / full / 12 / energy / list off / export on.
-    this._config = {...HistoryCardEditor.DEFAULTS, ...config};
+    this._config = {...this.constructor.DEFAULTS, ...config};
     this._render();
   }
 
@@ -232,10 +510,12 @@ class HistoryCardEditor extends HTMLElement {
     const lang = (this._hass?.locale?.language || this._hass?.language || "en").slice(0, 2);
     const text = {
       de: {vehicle: "Wirkt auf Liste, Kennzahlen und Balken.",
+           vehicles: "Leer = alle Autos. In der Karte lässt sich jedes Auto an- und abwählen.",
            window: "Standard rollierend: immer ein volles Diagramm. Kalender passt zu den Zeitraum-Sensoren.",
            show_sessions: "Standard aus. Zeigt unter dem Diagramm die einzelnen Ladevorgänge.",
            show_export: "Standard an. Das Download-Symbol über dem Diagramm und der Ersatzlink."},
       en: {vehicle: "Affects the list, the figures and the bars.",
+           vehicles: "Empty = all cars. Each car can be switched on and off in the card.",
            window: "Rolling by default: always a full chart. Calendar matches the period sensors.",
            show_sessions: "Off by default. Shows the individual charging sessions below the chart.",
            show_export: "On by default. The download symbol above the chart and its fallback link."},
@@ -282,6 +562,7 @@ class HistoryCardEditor extends HTMLElement {
       if (value === undefined || value === null) continue;
       // An emptied field must remove the option instead of storing a blank value.
       if (typeof value === "string" && !value.trim()) continue;
+      if (Array.isArray(value) && !value.length) continue;
       next[key] = value;
     }
     this._config = next;
@@ -298,6 +579,25 @@ class HistoryChartEditor extends HistoryCardEditor {
   get chartOnly() { return true; }
 }
 
+class VehicleCardEditor extends HistoryCardEditor {
+  static DEFAULTS = {period: "month", window: "rolling", metric: "cost"};
+
+  _schema() {
+    const fields = Object.fromEntries(super._schema().map(field => [field.name, field]));
+    return [
+      fields.title,
+      {name: "vehicles", selector: {select: {mode: "dropdown", multiple: true, custom_value: true,
+        options: this._vehicles().map(name => ({value: name, label: name}))}}},
+      fields.period, fields.window, fields.metric, fields.entry_id,
+    ];
+  }
+
+  _render() {
+    super._render();
+    if (this._hint) this._hint.hidden = true;  // this card has no export
+  }
+}
+
 class HistoryChart extends HistoryCard {
   get chartOnly() { return true; }
   static getConfigElement() { return document.createElement("ems-home-history-chart-editor"); }
@@ -307,6 +607,7 @@ class HistoryChart extends HistoryCard {
 for (const [tag, element] of [
   ["ems-home-history-card", HistoryCard], ["ems-home-history-chart", HistoryChart],
   ["ems-home-history-card-editor", HistoryCardEditor], ["ems-home-history-chart-editor", HistoryChartEditor],
+  ["ems-home-vehicle-card", VehicleCard], ["ems-home-vehicle-card-editor", VehicleCardEditor],
 ]) {
   if (!customElements.get(tag)) customElements.define(tag, element);
 }
@@ -317,6 +618,7 @@ window.customCards = window.customCards || [];
 for (const [type, name, description] of [
   ["ems-home-history-card", strings.history, strings.history_description],
   ["ems-home-history-chart", strings.analysis, strings.chart_description],
+  ["ems-home-vehicle-card", strings.cars, strings.cars_description],
 ]) {
   if (!window.customCards.some(card => card.type === type)) window.customCards.push({type, name, description, preview: true});
 }

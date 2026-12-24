@@ -140,6 +140,32 @@ def archive_session(bucket: dict[str, Any], session: dict[str, Any]) -> dict[str
     return result
 
 
+def unnamed_share(bucket: dict[str, Any]) -> dict[str, Any]:
+    """The part of an archived month that belongs to no vehicle.
+
+    The archive keeps the month and one bucket per car, so charges recorded without
+    a name are the difference. Both sides go through the same counters first: older
+    archives lack the optional ones.
+    """
+    whole, named = _Totals(), _Totals()
+    whole.merge(bucket)
+    for values in (bucket.get("by_vehicle") or {}).values():
+        named.merge(values)
+    rest = _Totals()
+    rest.count = max(0, whole.count - named.count)
+    if not rest.count:
+        return rest.archive_result()
+    rest.energy = max(0, whole.energy - named.energy)
+    rest.grid = max(0, whole.grid - named.grid)
+    rest.seconds = max(0, whole.seconds - named.seconds)
+    rest.priced = max(0, whole.priced - named.priced)
+    rest.priced_energy = max(0, whole.priced_energy - named.priced_energy)
+    rest.saved_count = max(0, whole.saved_count - named.saved_count)
+    rest.cost = max(Decimal(0), whole.cost - named.cost)
+    rest.saved = max(Decimal(0), whole.saved - named.saved)
+    return rest.archive_result()
+
+
 def merge_archives(archives: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Combine entry-local monthly metrics for the chart (no vehicle grouping)."""
     totals: dict[str, _Totals] = {}

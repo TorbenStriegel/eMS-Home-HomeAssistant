@@ -89,7 +89,7 @@ it is the place to look at single charges. `show_history: false` removes the but
 
 ## Standalone history cards
 
-Two extra cards show the same data without the energy-flow card. Both are registered
+Three extra cards show the same data without the energy-flow card. All are registered
 automatically, need no resource entry and open immediately:
 
 ![History card with the export button and the selected bar](history-card-full.png)
@@ -116,6 +116,15 @@ window: rolling                      # or calendar
 metric: energy                       # energy = kWh, cost = paid and avoided money
 title: Ladeauswertung                # optional
 show_export: true                    # download symbol, default true
+```
+
+```yaml
+type: custom:ems-home-vehicle-card   # cost and energy per car, see below
+period: month
+window: rolling                      # or calendar
+metric: cost                         # what the bars show first: cost | energy
+vehicles: [Mercedes, Seat]           # optional, preselected cars; without it all
+title: Ladekosten pro Auto           # optional
 ```
 
 The figures above the chart and the bars below it always cover the same time and the
@@ -194,6 +203,24 @@ KPI strip wraps to 2×2, and the light theme draws the bars in a darker tone tha
 theme's primary colour (#0277bd, 4.8:1 on white instead of 2.63:1). The two cards reuse the same
 view, services and translations as the history inside `custom:ems-home-card`.
 
+### Cost per car
+
+<img src="history-card-cars.png" alt="Cost and energy per car for the last 30 days" width="420">
+
+`custom:ems-home-vehicle-card` (since 1.5.0) answers "what did each car cost?" at a
+glance. Every car has a row with its cost, its energy, the number of sessions, the
+average price and its share. Tap a car's button to take it out of the comparison or bring
+it back; the figures at the top always add up the cars that are switched on. The `kWh` /
+`€` control switches the bars between grid/PV energy and cost/savings.
+
+- `vehicles` sets which cars are on when the card opens. The others stay available as
+  buttons. The choice made in the card itself lasts until the dashboard is reloaded.
+- Every car that ever charged is listed, also with nothing in the chosen period, so the
+  comparison does not change its members. Charges without a car name appear as
+  **Ohne Fahrzeug** / *No vehicle*: all rows together are always the full total.
+- A car needs a name to show up. Names come from the vehicle sensor
+  (**Configure → Vehicle sensor**); correct a wrong one with `ems_home.update_session`.
+
 ## History services
 
 All five services can be called from **Developer tools → Actions** and return
@@ -202,9 +229,9 @@ response data. The first four take `entry_id` to target a specific loaded config
 
 | Service | Fields and result |
 |---|---|
-| `ems_home.get_history` | Optional `entry_id`, `start`, `end`, exact `vehicle`; `limit` 1–200 (default 20), `offset` ≥ 0 (default 0); `period: week\|month\|year\|total` with `window: calendar\|rolling` (default `calendar`) for chart buckets that cover exactly that period and follow `vehicle` (what the card uses; each bucket also carries `current` and `future`), plus `totals` (the figures summed over the same window), `range` (`start`/`end`, end exclusive) and `vehicles`; without `start`/`end` the session list then covers the same window; without `period`, `months` 6–24 (default 12) for the monthly chart and `resolution: month\|day` with `days` 1–92 (default 30) for a rolling window. Returns `sessions`, filtered `count`, pagination fields, unfiltered `months` plus `buckets`; every bucket carries `energy_grid_kwh` and `energy_pv_kwh` where the month is still detailed. Without `entry_id`, combines loaded entries. |
+| `ems_home.get_history` | Optional `entry_id`, `start`, `end`, exact `vehicle`; `limit` 1–200 (default 20), `offset` ≥ 0 (default 0); `period: week\|month\|year\|total` with `window: calendar\|rolling` (default `calendar`) for chart buckets that cover exactly that period and follow `vehicle` (what the card uses; each bucket also carries `current` and `future`), plus `totals` (the figures summed over the same window), `range` (`start`/`end`, end exclusive), `vehicles` and `vehicle_totals` (one row per car over the same window, independent of `vehicle`; `vehicle: null` holds charges without a name); without `start`/`end` the session list then covers the same window; without `period`, `months` 6–24 (default 12) for the monthly chart and `resolution: month\|day` with `days` 1–92 (default 30) for a rolling window. Returns `sessions`, filtered `count`, pagination fields, unfiltered `months` plus `buckets`; every bucket carries `energy_grid_kwh` and `energy_pv_kwh` where the month is still detailed. Without `entry_id`, combines loaded entries. |
 | `ems_home.delete_session` | Required `session_id` (the session's `id`) and `confirm: true`; optional `entry_id`. Permanently deletes one matching individual record and returns `deleted`. Without `entry_id`, finds the first match across loaded entries. |
-| `ems_home.update_session` | Required `session_id`; optional `vehicle` (empty clears it), `grid_price`, `pv_price`, `note` (max 200 characters) and `entry_id`. Correcting a price recalculates `cost` and `saved` from the stored energy; archived months are immutable and return `updated: false`. Returns the corrected record. |
+| `ems_home.update_session` | Required `session_id`; optional `vehicle` (empty clears it), `grid_price`, `pv_price`, `note` (max 200 characters) and `entry_id`. Correcting a price recalculates `cost` and `saved` from the stored energy; archived months are immutable and return `updated: false`. Correcting the most recent charge also updates the last-charge values of the sensors and the card. Returns the corrected record. |
 | `ems_home.export_history` | Required `format: csv` or `json`; optional `entry_id`, `start`, `end`. Exports matching individual sessions without pagination. Returns `path` (private file), `url` (signed link, five minutes), `expires_at`, `rows`, `skipped` and `warnings`. Without `entry_id`, combines loaded entries. |
 
 `warnings` is independent of `rows`: `archived_details_unavailable` appears whenever the
