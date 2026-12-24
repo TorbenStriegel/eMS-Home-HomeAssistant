@@ -46,9 +46,10 @@ detection*, *Notifications*, *Charging history*) keep the dialog short.
 |---|---|
 | PV production | `sensor.solar_power_total_w` – makes the grid/PV split of a charge more accurate |
 | Battery discharge | `sensor.battery_discharge_power_w` (positive while discharging) – counts as own generation, like PV |
-| Vehicle | `sensor.aktuelles_ladefahrzeug` – the car's name appears on the card (finished banner) and in notifications |
+| Vehicle | `sensor.aktuelles_ladefahrzeug` – the car's name appears on the card (finished banner) and in notifications, and each charge is filed under it in the history |
 
-**Several cars.** The vehicle sensor is yours to build, typically a template. A finished
+**Several cars.** With a name per charge, the [card per car](history.md#cost-per-car)
+compares their cost and energy. The vehicle sensor is yours to build, typically a template. A finished
 charge is filed under the car that drew most of its energy, read sample by sample while
 it charged. A sensor that names the wrong car for a few seconds at plug-in or unplug
 does no harm. Car data usually lags the wallbox by 10–30 s, so this happens.

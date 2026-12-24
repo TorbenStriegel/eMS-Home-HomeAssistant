@@ -389,7 +389,7 @@ The period sensors are always calendar periods; only the card offers the rolling
 
 Open it with the History button in the main card, the standalone
 `custom:ems-home-history-card`, or the chart-only variant. All three read the same data.
-The standalone cards default to the current month, energy, without the session list;
+The standalone cards default to the last 30 days, energy, without the session list;
 set the keys you want:
 
 ```yaml
@@ -404,10 +404,10 @@ Several cars? `custom:ems-home-vehicle-card` puts the cost and energy of each ca
 side for the chosen period, with a button per car to switch it on or off. Tap a car's row
 to list its sessions ([details](history.md#cost-per-car)).
 
-The list is a table, newest first, five rows per page (`page_size`). Tap a row for the details. Deleting
-a charge asks for confirmation and updates the totals; it does not change the
-last-charge snapshot on the card, and it never touches the wallbox. Correcting the most
-recent charge does update that snapshot.
+The list is a table, newest first, five rows per page (`page_size`). Tap a row for the
+details. Deleting a charge asks for confirmation and updates the totals; it does not
+change the last-charge snapshot on the card, and it never touches the wallbox. Correcting
+the most recent charge does update that snapshot.
 
 Each session stores the price that was valid when it ended. If you change a tariff in
 the options later, old sessions keep their old price. That is deliberate: otherwise
@@ -604,7 +604,8 @@ one wallbox; `cleanup_exports` works on the shared folder and takes only `apply`
 `get_history` returns `sessions`, `count`, `months` and `buckets` (the chart data), plus
 the `offset` and `limit` it applied. With `period: week|month|year|total` (and `window: rolling` for
 the last 7/30 days or 12 months) the buckets cover that window and follow `vehicle`, and
-`totals` sums the same window, exactly like the card. Archived months appear in `months` as totals; their
+`totals` sums the same window, exactly like the card. `vehicle_totals` splits those
+figures into one row per car. Archived months appear in `months` as totals; their
 individual charges are not in `sessions`.
 
 ### A few recipes
@@ -704,6 +705,7 @@ wallbox stops the current, not the integration.
 - Integration: `custom_components/ems_home/`
 - Card: `custom_components/ems_home/frontend/ems-home-card.js`
 - History view: `custom_components/ems_home/frontend/ems-home-history.js`
+- Standalone history cards: `custom_components/ems_home/frontend/ems-home-history-cards.js`
 - Services: `custom_components/ems_home/services.yaml`
 - Diagnostics: **Settings → Devices & Services → ABL eMS Home → Download diagnostics**
 - Issues: <https://github.com/TorbenStriegel/eMS-Home-HomeAssistant/issues>

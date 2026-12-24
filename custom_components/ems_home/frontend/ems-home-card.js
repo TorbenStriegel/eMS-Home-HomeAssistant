@@ -1,6 +1,6 @@
 /** Bundled, dependency-free eMS Home energy-flow card (plain web component). */
 
-const VERSION = "1.5.0-beta.4";
+const VERSION = "1.5.0";
 
 const DEFAULTS = {
   title: "eMS Home",

@@ -69,15 +69,17 @@ a misleading zero. Existing session sensors and their attributes are unchanged.
 ## History in the card
 
 Use **History** (**Verlauf** in German) in the bundled `custom:ems-home-card`.
-The history module loads only when opened. Week/month/year/total tabs show session
-count, energy/average, cost and saving; an optional vehicle filter narrows the
-selection. The bars below always show the same period and the same car as the figures:
-the week Monday to Sunday and the month day by day, the year January to December, the
-total every month since the first charge. Days after today stay empty. The
-session list is a table, newest first, with start, duration, energy, PV share and cost.
-It loads one page of five at a time (`page_size`, 1–50); the arrows below turn the pages.
-Tap a row for the end, grid/PV energy, stored tariffs, mode, end reason and
-estimated/gap/restart indicators.
+The history module loads only when opened. The tabs (7 days, 30 days, 12 months, total)
+show session count, energy/average, cost and saving; an optional vehicle filter narrows
+the selection. The bars below always show the same period and the same car as the figures.
+With `window: calendar` the tabs are this week, this month and this year instead
+([both windows compared](#standalone-history-cards)).
+
+**The session list** is a table, newest first, with start, duration, energy, PV share and
+cost. It loads one page of five at a time (`page_size`, 1–50); the arrows below turn the
+pages. Tap a row for the end, grid/PV energy, stored tariffs, mode, end reason and
+estimated/gap/restart indicators. Every history card uses the same table.
+
 Deleting a session requires confirmation and updates the period totals; it does
 not change the last-session snapshot or control the wallbox. With several entries,
 select the device through entity mappings or an explicit card `entry_id`.
@@ -190,18 +192,21 @@ control. At 390 px with a week of data it is 177 px tall against 665 px for the 
 so three of them fit where one used to be. Days without
 a charge keep a faint stub on the baseline, so the timeline stays readable. Choose
 `period` and `metric` in the config; for the full controls use `layout: full`. Each
-bar's value is available in its tooltip and accessible label. Both cards ship a **visual
-editor** (add the card, then configure it in the UI):
-title, initial period and metric in both, plus `layout` and a vehicle preset in the
-history card, because the chart card has no vehicle filter. **`show_sessions: true`** adds the session ledger to either card as a closed
-"Ladevorgänge (n)" disclosure; without it there is no list at all, so the first screen
-stays with the numbers. Its rows are only built when it is opened.
+bar's value is available in its tooltip and accessible label.
+
+All three cards ship a **visual editor** (add the card, then configure it in the UI):
+title, initial period, time window and metric in all of them, `layout` and a vehicle preset
+in the history card, the preselected cars in the card per car. The switches and
+`page_size` sit in one group, *Shown in the card*. The chart card has no vehicle filter.
+In the history and the chart card, **`show_sessions: true`** adds the session table as a
+closed "Ladevorgänge (n)" disclosure; without it there is no list at all, so the first
+screen stays with the numbers. Its rows are only built when it is opened.
 **`show_export`** (on by default) keeps or hides the `CSV` button and its fallback line,
 for dashboards that should only show numbers; the compact tile has no export, so the
 editor drops the switch there. The editor ends with one line that points at the export,
 so nobody has to read this file to find it.
 The vehicle field is a list of the vehicles already stored in the history (a new name
-can still be typed). `entities` stays YAML-only. Both accept `entities` to map the period
+can still be typed). `entities` stays YAML-only. All cards accept `entities` to map the period
 sensors when discovery is ambiguous, using
 the roles `history_week`, `history_month`, `history_year`, `history_total`, and
 `entry_id` to bind the card to one config entry. With several devices the entry is
@@ -220,7 +225,7 @@ so the selection shows in two smaller ways: the tick above the number takes the 
 and the faint stub on the baseline steps forward. Hovering a day does the same in the
 secondary colour, so a desktop pointer already shows where it is. On a card narrower than 400 px the
 KPI strip wraps to 2×2, and the light theme draws the bars in a darker tone than the
-theme's primary colour (#0277bd, 4.8:1 on white instead of 2.63:1). The two cards reuse the same
+theme's primary colour (#0277bd, 4.8:1 on white instead of 2.63:1). All cards reuse the same
 view, services and translations as the history inside `custom:ems-home-card`.
 
 ### Cost per car
@@ -259,7 +264,7 @@ response data. The first four take `entry_id` to target a specific loaded config
 | `ems_home.get_history` | Optional `entry_id`, `start`, `end`, exact `vehicle` (empty = sessions without a car name); `limit` 1–200 (default 20), `offset` ≥ 0 (default 0); `period: week\|month\|year\|total` with `window: calendar\|rolling` (default `calendar`) for chart buckets that cover exactly that period and follow `vehicle` (what the card uses; each bucket also carries `current` and `future`), plus `totals` (the figures summed over the same window), `range` (`start`/`end`, end exclusive), `vehicles` and `vehicle_totals` (one row per car over the same window, independent of `vehicle`; `vehicle: null` holds charges without a name); without `start`/`end` the session list then covers the same window; without `period`, `months` 6–24 (default 12) for the monthly chart and `resolution: month\|day` with `days` 1–92 (default 30) for a rolling window. Returns `sessions`, filtered `count`, pagination fields, unfiltered `months` plus `buckets`; every bucket carries `energy_grid_kwh` and `energy_pv_kwh` where the month is still detailed. Without `entry_id`, combines loaded entries. |
 | `ems_home.delete_session` | Required `session_id` (the session's `id`) and `confirm: true`; optional `entry_id`. Permanently deletes one matching individual record and returns `deleted`. Without `entry_id`, finds the first match across loaded entries. |
 | `ems_home.update_session` | Required `session_id`; optional `vehicle` (empty clears it), `grid_price`, `pv_price`, `note` (max 200 characters) and `entry_id`. Correcting a price recalculates `cost` and `saved` from the stored energy; archived months are immutable and return `updated: false`. Correcting the most recent charge also updates the last-charge values of the sensors and the card. Returns the corrected record. |
-| `ems_home.export_history` | Required `format: csv` or `json`; optional `entry_id`, `start`, `end`. Exports matching individual sessions without pagination. Returns `path` (private file), `url` (signed link, five minutes), `expires_at`, `rows`, `skipped` and `warnings`. Without `entry_id`, combines loaded entries. |
+| `ems_home.export_history` | Required `format: csv` or `json`; optional `entry_id`, `start`, `end`, `vehicle` (as in `get_history`). Exports matching individual sessions without pagination. Returns `path` (private file), `url` (signed link, five minutes), `expires_at`, `rows`, `skipped` and `warnings`. Without `entry_id`, combines loaded entries. |
 
 `warnings` is independent of `rows`: `archived_details_unavailable` appears whenever the
 range touches months that only exist as totals, even if other months exported fine;

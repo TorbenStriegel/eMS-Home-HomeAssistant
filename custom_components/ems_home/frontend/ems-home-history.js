@@ -305,6 +305,8 @@ export const VIEW_STYLES = `
   .history-view .history-table .num { text-align: end; white-space: nowrap; }
   .history-view .history-table [data-row] { cursor: pointer; }
   .history-view .history-table tr[data-open] td { border-bottom: 0; }
+  /* Nothing follows the table: whatever comes next in the card draws its own line. */
+  .history-view .history-table:last-child tbody tr:last-child td { border-bottom: 0; }
   .history-view .history-when {
     display: flex; align-items: center; gap: 4px; width: 100%; min-height: 48px; padding: 4px 0;
     border: 0; background: none; font-size: inherit; text-align: start;

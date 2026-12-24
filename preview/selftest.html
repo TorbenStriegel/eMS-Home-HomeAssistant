@@ -1918,6 +1918,13 @@ customElements.whenDefined("ems-home-card").then(async () => {
         && kpi(s, "cost") === "188,00 €" && carRowsOf(s).join() === "m-11", q(s, "[data-status]").textContent);
       head(s, "Fiat 500e").click(); await ready(s);
       check("V only one car is open at a time", qa(s, ".cars-sessions").length === 1 && carRowsOf(s).join() === "f-0,f-1" && !q(s, ".history-pager"));
+      // Without the theme colour the whole border declaration is invalid and every line is 0px.
+      s.style.setProperty("--divider-color", "#888");
+      const line = () => getComputedStyle(q(s, ".history-table tbody tr:last-child td")).borderBottomWidth;
+      const withoutPager = line();
+      head(s, "Mercedes").click(); await ready(s);
+      check("V the last row draws a line only above the pager", withoutPager === "0px" && line() !== "0px", `${withoutPager} ${line()}`);
+      head(s, "Fiat 500e").click(); await ready(s);
       q(s, '[data-period="year"]').click();
       check("V a new period never shows the old charges", !q(s, "[data-row]"));
       await ready(s);

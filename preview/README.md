@@ -14,9 +14,12 @@ python3 -m http.server 8899
 `selftest.html` runs in headless Chrome too:
 
 ```bash
-google-chrome --headless=new --virtual-time-budget=4000 --dump-dom \
+google-chrome --headless=new --virtual-time-budget=20000 --dump-dom \
   http://127.0.0.1:8899/preview/selftest.html | grep -o 'PASS.*\|FAIL.*'
 ```
+
+`vehicles-preview.html` renders the card per car with made-up figures; the parameters
+(`theme`, `w`, `open`, `row`, `off`, `compare`) are listed at the top of the file.
 
 It uses the entity ids and the entity-registry layout of a real installation
 (device name `controlroom`, including the `sensor.ems_home_charge_mode` decoy
