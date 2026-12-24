@@ -298,7 +298,16 @@ the exported range and turns into "Link abgelaufen" when the signature expires.
 A button entity runs on the server, so it cannot start a download in your browser: it
 writes the stored sessions as CSV and puts a notification with the download link under
 the bell icon, replacing the previous one. Tap the link within five minutes and the file
-saves. For JSON or a specific range use the service. JSON preserves full session
+saves. For JSON or a specific range use the service.
+
+**Columns of the CSV file:** `started_at`, `ended_at`, `duration_min`, `energy_kwh`,
+`energy_grid_kwh`, `energy_pv_kwh`, `grid_price`, `pv_price`, `cost`, `saved`, `mode`,
+`vehicle`, `end_reason`, `flags`, `session_id`. `grid_price` and `pv_price` (since 1.5.0)
+are the tariffs in €/kWh the charge was priced with, so a tariff change shows up in the
+file: `cost` = grid energy × `grid_price` + PV energy × `pv_price`. They are empty for a
+charge without a stored price.
+
+JSON preserves full session
 records; CSV uses display units and escapes formula-like text for spreadsheet
 safety. Retrieve the file through your normal private configuration-file access.
 Exports contain vehicle names and are separate files, not automatically removed

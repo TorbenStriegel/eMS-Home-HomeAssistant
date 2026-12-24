@@ -365,7 +365,8 @@ def test_unavailable_history_is_empty_and_not_modified(tmp_path, state):
 def test_export_private_file_all_rows_columns_and_collision(tmp_path, file_format):
     async def run():
         entries = [
-            record(str(i), vehicle="Seat, ä\nTest", flags=["gap", "restarted"])
+            record(str(i), vehicle="Seat, ä\nTest", flags=["gap", "restarted"],
+                   grid_price=0.35, pv_price=0.0)
             for i in range(25)
         ]
         hass, _ = await setup(tmp_path, entries)
@@ -388,6 +389,8 @@ def test_export_private_file_all_rows_columns_and_collision(tmp_path, file_forma
                 "energy_kwh": "8.0",
                 "energy_grid_kwh": "6.0",
                 "energy_pv_kwh": "2.0",
+                "grid_price": "0.35",
+                "pv_price": "0.0",
                 "cost": "2.1",
                 "saved": "0.7",
                 "mode": "hybrid",
@@ -445,6 +448,30 @@ def test_export_rejects_public_directory_symlink_and_invalid_format(tmp_path):
         with pytest.raises(ServiceValidationError, match="symbolic link"):
             await call(hass, "export_history", format="csv")
         assert list(public.iterdir()) == []
+
+    asyncio.run(run())
+
+
+def test_csv_carries_the_tariff_each_charge_was_priced_with(tmp_path):
+    async def run():
+        hass, coordinator = await setup(tmp_path, [
+            record("new", grid_price=0.40, pv_price=0.08, cost=2.56, saved=0.64),
+            record("old", started_at="2026-11-20T10:00:00Z", grid_price=0.35, pv_price=0.0),
+            record("unpriced", started_at="2026-11-19T10:00:00Z", grid_price=None, pv_price=None,
+                   cost=None, saved=None),
+        ])
+        # Today's tariff must not leak into charges that were priced with another one.
+        coordinator.grid_price, coordinator.pv_price = 0.99, 0.5
+        path = Path((await call(hass, "export_history", format="csv"))["path"])
+        with path.open(encoding="utf-8", newline="") as handle:
+            new, old, unpriced = csv.DictReader(handle)
+        assert (new["grid_price"], new["pv_price"]) == ("0.4", "0.08")
+        assert (old["grid_price"], old["pv_price"]) == ("0.35", "0.0")
+        # Unknown stays empty: 0 would read as a free charge.
+        assert (unpriced["grid_price"], unpriced["pv_price"], unpriced["cost"]) == ("", "", "")
+        for row in (new, old):
+            assert float(row["energy_grid_kwh"]) * float(row["grid_price"]) + float(
+                row["energy_pv_kwh"]) * float(row["pv_price"]) == pytest.approx(float(row["cost"]))
 
     asyncio.run(run())
 

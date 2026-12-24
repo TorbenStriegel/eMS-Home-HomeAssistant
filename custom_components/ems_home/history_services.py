@@ -37,6 +37,10 @@ CSV_COLUMNS = (
     "energy_kwh",
     "energy_grid_kwh",
     "energy_pv_kwh",
+    # The tariffs the charge was priced with (EUR/kWh), not today's: with the energy
+    # split beside them every cost can be checked in the file itself.
+    "grid_price",
+    "pv_price",
     "cost",
     "saved",
     "mode",
