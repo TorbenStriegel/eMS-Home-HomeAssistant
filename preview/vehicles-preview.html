@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>eMS Home – Ladekosten pro Auto</title>
-<!-- ?theme=light|dark  ?w=<px>  ?metric=cost|energy  ?period=…  ?cars=A,B  ?compare=1 (history chart beside it) -->
+<!-- ?theme=light|dark  ?w=<px>  ?metric=cost|energy  ?period=…  ?cars=A,B  ?compare=1 (history chart beside it)  ?off=kpis,savings,… -->
 <style>
   body { margin: 0; padding: 14px; font-family: Roboto, "Helvetica Neue", Arial, sans-serif; background: var(--page);
     display: flex; gap: 14px; align-items: flex-start; }
@@ -53,8 +53,9 @@ const add = (tag, config) => {
   // ha-card lives in the shadow root, so the page style above does not reach it.
   card.shadowRoot.querySelector("ha-card").style.cssText = "background:var(--ha-card-background);border:1px solid var(--divider-color);border-radius:12px";
 };
+const off = Object.fromEntries((params.get("off") || "").split(",").filter(Boolean).map(part => [`show_${part}`, false]));
 const config = {period: params.get("period") || "month", metric: params.get("metric") || "cost"};
-add("ems-home-vehicle-card", {...config, ...(params.get("cars") ? {vehicles: params.get("cars").split(",")} : {})});
+add("ems-home-vehicle-card", {...config, ...off, ...(params.get("cars") ? {vehicles: params.get("cars").split(",")} : {})});
 if (params.get("compare")) add("ems-home-history-chart", config);
 </script>
 </body>

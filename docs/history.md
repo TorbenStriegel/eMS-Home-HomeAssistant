@@ -123,8 +123,13 @@ type: custom:ems-home-vehicle-card   # cost and energy per car, see below
 period: month
 window: rolling                      # or calendar
 metric: cost                         # what the bars show first: cost | energy
-vehicles: [Mercedes, Seat]           # optional, preselected cars; without it all
+vehicles: [Tesla Model Y, VW ID.3]   # optional, preselected cars; without it all
 title: Ladekosten pro Auto           # optional
+show_periods: true                   # the period buttons
+show_cars: true                      # the car buttons
+show_kpis: true                      # the totals above the list
+show_savings: true                   # savings as figure, text and hatched bar
+show_metric: true                    # the kWh / € switch
 ```
 
 The figures above the chart and the bars below it always cover the same time and the
@@ -215,6 +220,11 @@ it back; the figures at the top always add up the cars that are switched on. The
 
 - `vehicles` sets which cars are on when the card opens. The others stay available as
   buttons. The choice made in the card itself lasts until the dashboard is reloaded.
+- **Less on the card:** the five `show_…` switches (all on by default, also in the visual
+  editor) hide the period buttons, the car buttons, the totals, the savings and the kWh/€
+  switch. A hidden control keeps its configured value: without period buttons the card
+  stays on `period`, without car buttons on `vehicles`. The heading of the list always
+  names the period.
 - Every car that ever charged is listed, also with nothing in the chosen period, so the
   comparison does not change its members. Charges without a car name appear as
   **Ohne Fahrzeug** / *No vehicle*: all rows together are always the full total.

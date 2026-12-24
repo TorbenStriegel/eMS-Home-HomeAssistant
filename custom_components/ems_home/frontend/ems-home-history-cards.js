@@ -185,7 +185,16 @@ const CAR_STYLES = `
   .history-view .cars-row[data-idle] .cars-icon { color: var(--secondary-text-color);
     background: color-mix(in srgb, var(--secondary-text-color) 14%, transparent); }
   .history-view [data-status]:empty { display: none; }
+  /* Without the savings three figures are left: one row, or two and a full-width one. */
+  .history-view .history-kpis[data-count="3"] .history-kpi:last-child { grid-column: 1 / -1; }
+  @container not (max-width: 400px) {
+    .history-view .history-kpis[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .history-view .history-kpis[data-count="3"] .history-kpi:last-child { grid-column: auto; }
+  }
 `;
+
+// Parts of the card per car that can be switched off; everything is on by default.
+const CAR_PARTS = ["show_periods", "show_cars", "show_kpis", "show_savings", "show_metric"];
 
 /** Cost and energy per car: the period tabs, figures and bar language of the history. */
 class VehicleView extends HistoryView {
@@ -193,6 +202,7 @@ class VehicleView extends HistoryView {
     super(card, options);
     this.metric = options.metric === "energy" ? "energy" : "cost";
     this.preset = options.vehicles?.length ? options.vehicles : null;
+    this.savings = options.show_savings !== false;
     this.choice = new Map();  // taps in the card; the configured selection stays the default
     this.rows = [];
   }
@@ -223,12 +233,16 @@ class VehicleView extends HistoryView {
         <div class="history-figure-head"><figcaption></figcaption>
           <div class="history-metrics" role="group" aria-label="${esc(this.t("chart_unit"))}">
             <button data-metric="energy" aria-label="${esc(this.t("unit_energy"))}">kWh</button>
-            <button data-metric="cost" aria-label="${esc(this.t("unit_cost"))}">€</button>
+            <button data-metric="cost" aria-label="${esc(this.t(this.savings ? "unit_cost" : "kpi_cost"))}">€</button>
           </div></div>
         <ul class="cars-list" role="list"></ul>
         <div class="history-legend"></div>
         <div class="history-note" data-chart-note></div></figure>
       <p data-status role="status"></p><button data-retry hidden></button>`;
+    for (const [part, selector] of [["show_periods", ".history-periods"], ["show_kpis", ".history-kpis"],
+      ["show_metric", ".history-metrics"]]) {
+      this.panel.querySelector(selector).hidden = this.options[part] === false;
+    }
     this.panel.querySelectorAll("[data-period]").forEach(button => {
       button.onclick = () => {
         if (this.period === button.dataset.period) return;
@@ -334,7 +348,7 @@ class VehicleView extends HistoryView {
       panel.querySelector(".cars-choice").innerHTML = this.rows.map((row, index) =>
         `<button data-car="${index}">${esc(this.nameOf(row))}</button>`).join("");
     }
-    panel.querySelector(".cars-choice").hidden = this.rows.length < 2;
+    panel.querySelector(".cars-choice").hidden = this.options.show_cars === false || this.rows.length < 2;
     press("[data-car]", button => this.isOn(this.rows[Number(button.dataset.car)]));
 
     // Figures of another period must never stand under the new label.
@@ -342,21 +356,24 @@ class VehicleView extends HistoryView {
     const money = this.metric === "cost";
     const shown = this.rows.filter(row => this.isOn(row));
     const value = row => (money ? this.amount(row, "cost") : row.energy_kwh) || 0;
-    const length = row => value(row) + (money ? this.amount(row, "saved") || 0 : 0);
+    const savedOf = row => (this.savings ? this.amount(row, "saved") : null);
+    const length = row => value(row) + (money ? savedOf(row) || 0 : 0);
     const whole = shown.reduce((total, row) => total + value(row), 0);
     const longest = Math.max(0, ...shown.map(length));
     if (ready) shown.sort((a, b) => value(b) - value(a));
 
-    set(".history-kpis", [
+    const figures = [
       ["cost", this.t("kpi_cost"), this.money(this.sum(shown, "cost"))],
       ["energy", this.t("kpi_energy"), this.fmt(this.sum(shown, "energy_kwh"), 1)],
-      ["saved", this.t("kpi_saved"), this.money(this.sum(shown, "saved"))],
+      ...(this.savings ? [["saved", this.t("kpi_saved"), this.money(this.sum(shown, "saved"))]] : []),
       ["sessions", this.t("sessions"), this.fmt(this.sum(shown, "sessions"), 0)],
-    ].map(([key, label, text]) => `<div class="history-kpi" data-kpi="${key}"><small>${esc(label)}</small><b>${
+    ];
+    panel.querySelector(".history-kpis").dataset.count = figures.length;
+    set(".history-kpis", figures.map(([key, label, text]) => `<div class="history-kpi" data-kpi="${key}"><small>${esc(label)}</small><b>${
       esc(ready ? text : "–")}</b></div>`).join(""));
 
     set(".cars-list", shown.map(row => {
-      const cost = this.amount(row, "cost"), saved = this.amount(row, "saved");
+      const cost = this.amount(row, "cost"), saved = savedOf(row);
       const share = whole ? this.fmt(value(row) / whole * 100, 0) : null;
       const details = !ready ? [] : !row.sessions ? [this.t("no_sessions")] : [
         row.sessions === 1 ? this.t("car_session") : this.t("car_sessions").replace("{count}", this.fmt(row.sessions, 0)),
@@ -381,9 +398,11 @@ class VehicleView extends HistoryView {
     }).join(""));
 
     const range = this.answered === this.period ? this.chartRange(this.buckets) : this.periodLabel();
-    panel.querySelector("figcaption").textContent = this.t(money ? "cars_cost" : "cars_energy").replace("{range}", range);
+    panel.querySelector("figcaption").textContent = this.t(
+      !money ? "cars_energy" : this.savings ? "cars_cost" : "cars_paid").replace("{range}", range);
     const legend = money ? [["paid", "paid"], ["avoided", "avoided"]] : [["grid", "grid"], ["pv", "pv"]];
-    set(".history-legend", shown.length ? legend.map(([key, name]) =>
+    // One solid colour that the heading already names needs no legend.
+    set(".history-legend", shown.length && (!money || this.savings) ? legend.map(([key, name]) =>
       `<span><i class="${name}"></i>${esc(this.t(key))}</span>`).join("") : "");
     panel.querySelector("[data-chart-note]").textContent =
       ready && shown.some(row => numeric(row.priced_sessions) && row.priced_sessions < row.sessions) ? this.t("partial") : "";
@@ -405,14 +424,16 @@ class VehicleCard extends HistoryCard {
     if (vehicles !== undefined && (!Array.isArray(vehicles) || vehicles.some(name => typeof name !== "string"))) {
       throw new Error("vehicles: list of names");
     }
+    for (const part of CAR_PARTS) {
+      if (config[part] !== undefined && typeof config[part] !== "boolean") throw new Error(`${part}: boolean`);
+    }
     super.setConfig({metric: "cost", ...config});
   }
 
   _render() {
     if (!this._hass || !this.isConnected || this._history) return;
     this.shadowRoot.innerHTML = `<style>${STYLES}</style><ha-card></ha-card>`;
-    const {period, window, metric, title, vehicles} = this._config;
-    this._history = new VehicleView(this, {period, window, metric, title, vehicles});
+    this._history = new VehicleView(this, this._config);
     this._history.open();
   }
 
@@ -432,6 +453,8 @@ const FIELD_LABELS = {
        entry_id: "Config Entry (nur bei mehreren Geräten)", energy: "Energie (kWh)", cost: "Kosten (€)",
        show_sessions: "Ladevorgänge auflisten (erweitert)",
        show_export: "CSV-Export in der Karte zeigen",
+       show_periods: "Zeitraum-Tasten zeigen", show_cars: "Auto-Tasten zeigen", show_kpis: "Kennzahlen zeigen",
+       show_savings: "Ersparnis zeigen", show_metric: "Umschalter kWh/€ zeigen",
        full: "Groß", compact: "Kompakt", all: "Alle Fahrzeuge"},
   en: {title: "Title", period: "Initial period", layout: "Layout",
        window: "Time window", rolling: "Rolling (last 7/30 days, 12 months)",
@@ -440,6 +463,8 @@ const FIELD_LABELS = {
        entry_id: "Config entry (several devices only)", energy: "Energy (kWh)", cost: "Cost (€)",
        show_sessions: "List charging sessions (advanced)",
        show_export: "Show the CSV export in the card",
+       show_periods: "Show the period buttons", show_cars: "Show the car buttons", show_kpis: "Show the key figures",
+       show_savings: "Show the savings", show_metric: "Show the kWh/€ switch",
        full: "Full", compact: "Compact", all: "All vehicles"},
 };
 
@@ -511,11 +536,17 @@ class HistoryCardEditor extends HTMLElement {
     const text = {
       de: {vehicle: "Wirkt auf Liste, Kennzahlen und Balken.",
            vehicles: "Leer = alle Autos. In der Karte lässt sich jedes Auto an- und abwählen.",
+           show_periods: "Aus: Die Karte bleibt beim Startzeitraum.", show_cars: "Aus: Die Karte bleibt bei der Vorauswahl.",
+           show_kpis: "Die Summen über der Liste.", show_savings: "Kennzahl, Text und schraffierter Balkenteil.",
+           show_metric: "Aus: Das Diagramm bleibt bei der Einstellung oben.",
            window: "Standard rollierend: immer ein volles Diagramm. Kalender passt zu den Zeitraum-Sensoren.",
            show_sessions: "Standard aus. Zeigt unter dem Diagramm die einzelnen Ladevorgänge.",
            show_export: "Standard an. Das Download-Symbol über dem Diagramm und der Ersatzlink."},
       en: {vehicle: "Affects the list, the figures and the bars.",
            vehicles: "Empty = all cars. Each car can be switched on and off in the card.",
+           show_periods: "Off: the card stays on the initial period.", show_cars: "Off: the card stays on the preset cars.",
+           show_kpis: "The totals above the list.", show_savings: "Figure, text and the hatched part of the bar.",
+           show_metric: "Off: the chart stays on the setting above.",
            window: "Rolling by default: always a full chart. Calendar matches the period sensors.",
            show_sessions: "Off by default. Shows the individual charging sessions below the chart.",
            show_export: "On by default. The download symbol above the chart and its fallback link."},
@@ -580,7 +611,8 @@ class HistoryChartEditor extends HistoryCardEditor {
 }
 
 class VehicleCardEditor extends HistoryCardEditor {
-  static DEFAULTS = {period: "month", window: "rolling", metric: "cost"};
+  static DEFAULTS = {period: "month", window: "rolling", metric: "cost",
+    ...Object.fromEntries(CAR_PARTS.map(part => [part, true]))};
 
   _schema() {
     const fields = Object.fromEntries(super._schema().map(field => [field.name, field]));
@@ -588,7 +620,9 @@ class VehicleCardEditor extends HistoryCardEditor {
       fields.title,
       {name: "vehicles", selector: {select: {mode: "dropdown", multiple: true, custom_value: true,
         options: this._vehicles().map(name => ({value: name, label: name}))}}},
-      fields.period, fields.window, fields.metric, fields.entry_id,
+      fields.period, fields.window, fields.metric,
+      ...CAR_PARTS.map(name => ({name, selector: {boolean: {}}})),
+      fields.entry_id,
     ];
   }
 

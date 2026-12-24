@@ -1382,7 +1382,7 @@ def _garage():
         record("benz-unpriced", started_at="2026-11-22T10:00:00+00:00", vehicle="Mercedes",
                energy_wh=5000, grid_wh=5000, cost=None, saved=None),
         record("guest", started_at="2026-11-22T12:00:00+00:00", vehicle=None),
-        record("old", started_at="2026-03-02T10:00:00+00:00", vehicle="KIA EV6", energy_wh=50000),
+        record("old", started_at="2026-03-02T10:00:00+00:00", vehicle="Fiat 500e", energy_wh=50000),
     ]
 
 
@@ -1393,7 +1393,7 @@ def test_vehicle_rows_always_add_up_to_the_totals(tmp_path, period, window):
         hass, _ = await setup(tmp_path, _garage())
         result = await call(hass, period=period, window=window)
         # The cars do not change with the period; charges without a name come last.
-        assert [row["vehicle"] for row in result["vehicle_totals"]] == ["KIA EV6", "Mercedes", "Seat", None]
+        assert [row["vehicle"] for row in result["vehicle_totals"]] == ["Fiat 500e", "Mercedes", "Seat", None]
         assert _rows_add_up(result)
 
     asyncio.run(run())
@@ -1408,7 +1408,7 @@ def test_vehicle_rows_carry_split_money_and_price(tmp_path):
             2, 25.0, 20.0, 5.0)
         # The unpriced charge counts as energy, but not into the average price.
         assert (benz["cost"], benz["saved"], benz["priced_sessions"], benz["price_per_kwh"]) == (6.0, 1.5, 1, 0.3)
-        assert rows["KIA EV6"]["sessions"] == 0 and rows["KIA EV6"]["cost"] is None
+        assert rows["Fiat 500e"]["sessions"] == 0 and rows["Fiat 500e"]["cost"] is None
 
     asyncio.run(run())
 
@@ -1476,14 +1476,14 @@ def test_correcting_the_last_charge_updates_its_snapshot(tmp_path):
     async def run():
         hass, coordinator = await setup(tmp_path)
         entry = _with_last_charge(coordinator)
-        await call(hass, "update_session", session_id=entry["id"], vehicle="KIA EV6", grid_price=0.4)
+        await call(hass, "update_session", session_id=entry["id"], vehicle="Fiat 500e", grid_price=0.4)
         session = coordinator.data.last_session
-        assert session["vehicle"] == "KIA EV6" and session["energy_kwh"] == 8.0
+        assert session["vehicle"] == "Fiat 500e" and session["energy_kwh"] == 8.0
         stored = coordinator._history.sessions[0]
         assert (session["cost"], session["saved"]) == (stored["cost"], stored["saved"])
         assert coordinator._last_session == session
         # The crash repair must not write the old car back into the history.
-        assert coordinator._pending_record["vehicle"] == "KIA EV6"
+        assert coordinator._pending_record["vehicle"] == "Fiat 500e"
 
     asyncio.run(run())
 
@@ -1495,7 +1495,7 @@ def test_correcting_an_older_charge_leaves_the_last_one_alone(tmp_path):
         _with_last_charge(coordinator)
         coordinator._pending_record = record("last")
         before = dict(coordinator._last_session)
-        await call(hass, "update_session", session_id="older", vehicle="KIA EV6")
+        await call(hass, "update_session", session_id="older", vehicle="Fiat 500e")
         assert coordinator._last_session == before and coordinator.data.last_session == before
 
     asyncio.run(run())

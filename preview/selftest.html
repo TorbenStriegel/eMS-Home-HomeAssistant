@@ -614,8 +614,8 @@ customElements.whenDefined("ems-home-card").then(async () => {
         energy_kwh: grid + pv, energy_grid_kwh: grid, energy_pv_kwh: pv, cost, saved, priced_sessions: priced,
         price_per_kwh: cost === null ? null : cost / (grid + pv), duration_min: sessions * 60});
       return period === "week"
-        ? [car("KIA EV6", 0, 0, 0, null, null), car("Mercedes", 1, 30, 0, 12, 0), car("SEAT <Leon>", 1, 6, 4, 2.4, 1.6), car(null, 0, 0, 0, null, null)]
-        : [car("KIA EV6", 2, 110, 10, 44, 4), car("Mercedes", 12, 300, 40, 120, 16), car("SEAT <Leon>", 9, 60, 20, 24, 8), car(null, 2, 5, 5, null, null, 0)];
+        ? [car("Fiat 500e", 0, 0, 0, null, null), car("Mercedes", 1, 30, 0, 12, 0), car("SEAT <Leon>", 1, 6, 4, 2.4, 1.6), car(null, 0, 0, 0, null, null)]
+        : [car("Fiat 500e", 2, 110, 10, 44, 4), car("Mercedes", 12, 300, 40, 120, 16), car("SEAT <Leon>", 9, 60, 20, 24, 8), car(null, 2, 5, 5, null, null, 0)];
     };
     const historyHass = (lang = "de-DE") => {
       const h = makeHass({lang});
@@ -1751,7 +1751,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
         && request.service_data.window === "rolling" && request.service_data.entry_id === "entry-A"
         && !("vehicle" in request.service_data), JSON.stringify(request?.service_data));
       check("V sorts the cars by cost and names charges without a car",
-        rowNames(v).join("|") === "Mercedes|KIA EV6|SEAT <Leon>|Ohne Fahrzeug", rowNames(v).join("|"));
+        rowNames(v).join("|") === "Mercedes|Fiat 500e|SEAT <Leon>|Ohne Fahrzeug", rowNames(v).join("|"));
       check("V escapes car names", !v.shadowRoot.querySelector("leon"));
       check("V sums the figures of all cars", kpi(v, "cost") === "188,00 €" && kpi(v, "energy") === "550,0"
         && kpi(v, "saved") === "28,00 €" && kpi(v, "sessions") === "25", ["cost", "energy", "saved", "sessions"].map(k => kpi(v, k)).join("|"));
@@ -1778,7 +1778,7 @@ customElements.whenDefined("ems-home-card").then(async () => {
       await ready(v);
       check("V the choice survives a new period", !rowNames(v).includes("Mercedes") && rowNames(v)[0] === "SEAT <Leon>"
         && kpi(v, "energy") === "10,0", `${rowNames(v).join("|")} ${kpi(v, "energy")}`);
-      const idle = qa(v, ".cars-row").find(node => node.textContent.includes("KIA EV6"));
+      const idle = qa(v, ".cars-row").find(node => node.textContent.includes("Fiat 500e"));
       check("V a car without a charge stays visible with zero", idle.hasAttribute("data-idle")
         && idle.querySelector(".cars-values b").textContent === "0,00 €" && idle.textContent.replaceAll("\u00a0", " ").includes("keine Ladevorgänge"));
       qa(v, '[data-car][aria-pressed="true"]').forEach(node => node.click());
@@ -1798,8 +1798,8 @@ customElements.whenDefined("ems-home-card").then(async () => {
       const preset = await carCard({vehicles: ["Mercedes", "Neuwagen"], period: "year", window: "calendar", title: "Unsere Autos"});
       check("V the configured cars are preselected and the others can be added", rowNames(preset).join("|") === "Mercedes|Neuwagen"
         && qa(preset, "[data-car]").length === 5 && q(preset, "h2").textContent === "Unsere Autos", rowNames(preset).join("|"));
-      chip(preset, "KIA EV6").click();
-      check("V a car can be added to the preset", rowNames(preset).join("|") === "Mercedes|KIA EV6|Neuwagen");
+      chip(preset, "Fiat 500e").click();
+      check("V a car can be added to the preset", rowNames(preset).join("|") === "Mercedes|Fiat 500e|Neuwagen");
       preset.remove();
 
       for (const width of [320, 390, 480]) {
@@ -1833,8 +1833,50 @@ customElements.whenDefined("ems-home-card").then(async () => {
       check("V retry loads", q(broken, "[data-retry]").hidden && kpi(broken, "cost") === "188,00 €");
       broken.remove();
 
+      // Switched-off parts: gone from view, and the rest still adds up.
+      const visible = (c, selector) => qa(c, selector).some(node => node.getClientRects().length > 0);
+      const PARTS = {show_periods: "[data-period]", show_cars: "[data-car]", show_kpis: ".history-kpi", show_metric: "[data-metric]"};
+      const full = await carCard();
+      check("V every part is on by default", Object.values(PARTS).every(selector => visible(full, selector)) && kpi(full, "saved") !== undefined);
+      full.remove();
+      for (const [part, selector] of Object.entries(PARTS)) {
+        const c = await carCard({[part]: false});
+        const others = Object.entries(PARTS).filter(([name]) => name !== part);
+        check(`V ${part}: false hides only that part`, !visible(c, selector) && others.every(([, other]) => visible(c, other))
+          && rowNames(c).length === 4);
+        c.remove();
+      }
+      const plain = await carCard({show_savings: false});
+      check("V without savings no figure, text, bar or legend mentions them", kpi(plain, "saved") === undefined
+        && qa(plain, ".history-kpi").length === 3 && !q(plain, ".history-avoided") && !visible(plain, ".history-legend span")
+        && detail(plain) === "12 Vorgänge · Ø 0,35 €/kWh" && !plain.shadowRoot.querySelector(".history-view").textContent.includes("Ersparnis"),
+        detail(plain));
+      check("V without savings the heading and the bars show cost only", q(plain, "figcaption").textContent === "Kosten je Auto · letzte 30 Tage"
+        && Math.abs(parseFloat(qa(plain, ".cars-bar")[1].style.width) - 44 / 120 * 100) < 0.01, q(plain, "figcaption").textContent);
+      q(plain, '[data-metric="energy"]').click();
+      check("V without savings kWh keeps the grid and PV split", q(plain, ".history-pv") !== null && visible(plain, ".history-legend span"));
+      plain.remove();
+      const bare = await carCard({show_periods: false, show_cars: false, show_kpis: false, show_savings: false, show_metric: false,
+        vehicles: ["Mercedes", "Fiat 500e"], period: "year"});
+      check("V with everything off the list and its period remain", !qa(bare, "button").some(node => node.getClientRects().length)
+        && rowNames(bare).join("|") === "Mercedes|Fiat 500e" && q(bare, "figcaption").textContent === "Kosten je Auto · letzte 12 Monate",
+        q(bare, "figcaption").textContent);
+      bare.remove();
+      for (const [width, columns] of [[330, 2], [480, 3]]) {
+        const c = document.createElement("ems-home-vehicle-card");
+        c.style.width = `${width}px`;
+        c.setConfig({type: "custom:ems-home-vehicle-card", show_savings: false});
+        document.body.appendChild(c);
+        c.hass = historyHass();
+        await ready(c);
+        const grid = getComputedStyle(q(c, ".history-kpis")).gridTemplateColumns.split(" ").length;
+        const strip = q(c, ".history-kpis").getBoundingClientRect(), last = qa(c, ".history-kpi")[2].getBoundingClientRect();
+        check(`V three figures fill the row at ${width}px`, grid === columns && Math.abs(strip.right - last.right) < 1, `${grid} columns`);
+        c.remove();
+      }
+
       const bad = document.createElement("ems-home-vehicle-card");
-      for (const [name, config] of [["a text as vehicles", {vehicles: "Mercedes"}], ["a number as vehicle", {vehicles: [1]}], ["an unknown period", {period: "day"}]]) {
+      for (const [name, config] of [["a text as vehicles", {vehicles: "Mercedes"}], ["a number as vehicle", {vehicles: [1]}], ["an unknown period", {period: "day"}], ["a text as switch", {show_kpis: "no"}]]) {
         let message = "";
         try { bad.setConfig({type: "custom:ems-home-vehicle-card", ...config}); } catch (error) { message = error.message; }
         check(`V rejects ${name}`, message !== "", message);
@@ -1848,7 +1890,9 @@ customElements.whenDefined("ems-home-card").then(async () => {
       const field = form.schema.find(item => item.name === "vehicles");
       check("V the editor offers the stored cars as a multiple choice", field.selector.select.multiple === true
         && field.selector.select.options.map(option => option.value).join("|") === "Other car|SEAT Leon"
-        && form.schema.map(item => item.name).join("|") === "title|vehicles|period|window|metric|entry_id", form.schema.map(item => item.name).join("|"));
+        && form.schema.map(item => item.name).join("|") === "title|vehicles|period|window|metric|show_periods|show_cars|show_kpis|show_savings|show_metric|entry_id", form.schema.map(item => item.name).join("|"));
+      check("V the editor shows the switches as on and labels them", form.data.show_kpis === true && form.data.show_savings === true
+        && form.computeLabel({name: "show_savings"}) === "Ersparnis zeigen" && form.computeHelper({name: "show_periods"}) !== "");
       check("V the editor has no export hint", editor.shadowRoot.querySelector(".export-hint").hidden);
       let sent = null;
       editor.addEventListener("config-changed", event => { sent = event.detail.config; });
