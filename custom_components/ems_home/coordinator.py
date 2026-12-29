@@ -21,6 +21,7 @@ from .const import (
     DOMAIN,
     MAX_LIVE_UPDATE_INTERVAL,
     MIN_LIVE_UPDATE_INTERVAL,
+    UNLOCK_MODES,
     WALLBOX_AUTO,
 )
 from .ems_home_api import ChargeMode, ChargeModeConfig, DeviceStatus, EMobilityState, PhaseValues
@@ -218,6 +219,7 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         live_update_interval: float | None = None,
         wallbox: str | None = None,
         pv_only_savings: bool = False,
+        unlock_mode: str | None = None,
     ) -> None:
         self.debug_logging = debug_logging
         if live_update_interval is not None:
@@ -233,6 +235,8 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         self.notify_on_finish = notify_on_finish
         #: Optional: switch the wallbox to "lock" when a charge ends.
         self.lock_after_charge = lock_after_charge
+        #: Optional: lift that lock in this mode once the car is unplugged.
+        self.unlock_mode = unlock_mode if unlock_mode in UNLOCK_MODES else None
         self.notify_vehicle_entity = notify_vehicle_entity
         self.notify_channel = notify_channel
         self.notify_importance = notify_importance
@@ -375,6 +379,8 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         # Older files have no wallbox choice; anything but a uuid string is ignored.
         pick = stored.get("wallbox_uuid")
         self._wallbox_pick = pick if isinstance(pick, str) and pick else None
+        # The first poll checks whether the wallbox is still locked at all.
+        self._own_lock = stored.get("own_lock") is True
         if not self._session_ended:
             self._resume_cycle()
         self._reconcile_history()
@@ -414,6 +420,8 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
                 "pending_record": getattr(self, "_pending_record", None),
                 # Several wallboxes: which one the entities follow after a restart.
                 "wallbox_uuid": getattr(self, "_wallbox_pick", None),
+                # The wallbox is locked because a charge ended, not by the user.
+                "own_lock": self._own_lock,
             },
             # Shorter than PERSIST_INTERVAL, otherwise the timer is restarted before
             # it fires and nothing is ever written during a charge.
@@ -827,6 +835,7 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         )
         self._track_session_cycle(reading)
         self._latest_evse = reading
+        self._track_unplug(reading)
         if self.data is not None:
             self.data.evse = reading
             self.data.tracked_session_energy_wh = self._session_energy_wh
@@ -928,6 +937,11 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         # 20 s timeout would leave a lie on screen after the device answered.
         if self._pending_mode is not None and charge_mode.mode == self._pending_mode:
             self._pending_mode = None
+        self._review_own_lock(charge_mode.mode)
+        if self.evse_connected:
+            # The frames normally decide this; a wallbox that only reports changes
+            # sends a single "no vehicle" and nothing after it.
+            self._unlock_if_car_left()
         if getattr(self, "debug_logging", False) and self._poll_count % 3 == 0:
             # Once a minute: is data actually flowing? That is what the debug
             # option promises (and the docs describe).
@@ -1381,29 +1395,129 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
 
         self._lock_after_charge_if_wanted()
 
+    # ------------------------------------------------------------------
+    # Lock after a charge, unlock when the car leaves (both optional)
+    # ------------------------------------------------------------------
+
+    #: "No vehicle" has to last this long, uninterrupted, before a lock is lifted.
+    #: The wallbox reports it for single frames while a car is plugged in; on the
+    #: other hand cars are swapped in well under a minute, and the next one must not
+    #: find the wallbox locked.
+    UNLOCK_CONFIRM_SECONDS = 10.0
+    #: An unlock the device did not take over is repeated after this long.
+    UNLOCK_RETRY_SECONDS = 60.0
+    #: The device has this long to report a lock that was written after a charge.
+    OWN_LOCK_CONFIRM_SECONDS = 60.0
+
+    unlock_mode: str | None = None
+    #: The wallbox is locked because a charge ended. Only this lock is ever lifted:
+    #: one set by the user, an automation or the automatic release is theirs.
+    _own_lock = False
+    #: Until then a different mode may still be the old one; None = lock confirmed.
+    _own_lock_deadline: float | None = None
+    _no_vehicle_since: float | None = None
+    _unlocking = False
+    _unlock_retry_at = 0.0
+    #: Counts every mode change, so a write can tell that another one came after it.
+    _mode_writes = 0
+
     @callback
     def _lock_after_charge_if_wanted(self) -> None:
-        """Schedule one optional lock write only when a confirmed charge ends.
+        """Schedule one optional mode write only when a confirmed charge ends.
 
         Called exclusively from the finish announcement, independently of push
         notifications: never at charge start and never on subsequent idle polls.
         """
         if not getattr(self, "lock_after_charge", False):
             return
-        if self._mode() in ("lock", "locked"):
-            return
+        mode = self._mode()
+        if "lock" in (mode, getattr(self, "_pending_mode", None)) or mode == "locked":
+            return  # somebody else locked it, or is doing so right now
         hass = getattr(self, "hass", None)
         if hass is None:
+            return
+        unplugged = getattr(self, "_unplugged_samples", 0) >= self.UNPLUG_CONFIRM_SAMPLES
+        if self.unlock_mode and (
+            self._car_left() or (unplugged and self._no_vehicle_since is not None)
+        ):
+            # The charge ended because the car was unplugged: locking now would only
+            # be undone a moment later.
+            if mode != self.unlock_mode:
+                hass.async_create_task(self._unlock_after_unplug())
             return
         hass.async_create_task(self._lock_after_charge())
 
     async def _lock_after_charge(self) -> None:
         if getattr(self, "unloading", False):
             return
+        write = self._mode_writes + 1
         try:
-            await self.async_set_charge_mode("lock")
+            locked = await self.async_set_charge_mode("lock")
         except Exception as exc:  # noqa: BLE001 - the charge already ended
             _LOGGER.warning("Could not lock the wallbox after the charge: %s", exc)
+            return
+        if locked and self._mode_writes == write:
+            self._own_lock_deadline = time.monotonic() + self.OWN_LOCK_CONFIRM_SECONDS
+            self._unlock_retry_at = 0.0  # the pause belonged to an earlier lock
+            self._set_own_lock(True)
+
+    @callback
+    def _set_own_lock(self, own: bool) -> None:
+        if self._own_lock != own:
+            self._own_lock = own
+            # Written right away: the car may leave while Home Assistant restarts.
+            self._persist_session(force=True)
+
+    @callback
+    def _review_own_lock(self, mode: str | None) -> None:
+        """Compare the claim with the mode the device reports."""
+        if not self._own_lock or mode in (None, "", "unknown"):
+            return
+        if mode in ("lock", "locked"):
+            self._own_lock_deadline = None
+        elif self._own_lock_deadline is None or time.monotonic() >= self._own_lock_deadline:
+            # Unlocked, by us or by somebody else: a later lock is not ours.
+            self._set_own_lock(False)
+
+    @callback
+    def _track_unplug(self, reading: EVSEReading) -> None:
+        if not reading.no_vehicle:
+            # A car, an error or an unknown state: nothing that allows an unlock.
+            self._no_vehicle_since = None
+            return
+        if self._no_vehicle_since is None:
+            self._no_vehicle_since = time.monotonic()
+        self._unlock_if_car_left()
+
+    def _car_left(self) -> bool:
+        since = self._no_vehicle_since
+        return since is not None and time.monotonic() - since >= self.UNLOCK_CONFIRM_SECONDS
+
+    @callback
+    def _unlock_if_car_left(self) -> None:
+        """Lift the lock that was set after a charge, once the car is gone."""
+        if not self._own_lock or not self.unlock_mode or not self._car_left():
+            return
+        if self._unlocking or time.monotonic() < self._unlock_retry_at:
+            return
+        if self._mode() not in ("lock", "locked") or self._pending_mode not in (None, "lock"):
+            return  # not reported yet, or somebody is choosing a mode right now
+        self._unlocking = True
+        self.hass.async_create_task(self._unlock_after_unplug())
+
+    async def _unlock_after_unplug(self) -> None:
+        try:
+            if getattr(self, "unloading", False):
+                return
+            _LOGGER.debug("The car was unplugged, switching to mode %s", self.unlock_mode)
+            await self.async_set_charge_mode(self.unlock_mode)
+        except Exception as exc:  # noqa: BLE001 - tried again below
+            _LOGGER.warning("Could not unlock the wallbox after the car left: %s", exc)
+        finally:
+            # The claim stays until a poll reports the new mode. Until then a failed
+            # or ignored write is repeated, but not with every frame.
+            self._unlock_retry_at = time.monotonic() + self.UNLOCK_RETRY_SECONDS
+            self._unlocking = False
 
     def _finish_cycle(self, previous: Optional[dict]) -> None:
         if self._session_energy_wh <= 0:
@@ -1692,8 +1806,15 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         if stale or self._pending_mode is None:
             self.async_update_listeners()
 
-    async def async_set_charge_mode(self, mode: str) -> None:
-        """Select the charge mode, keeping the configured PV quota."""
+    async def async_set_charge_mode(self, mode: str) -> bool:
+        """Select the charge mode, keeping the configured PV quota.
+
+        Returns whether the device accepted the write.
+        """
+        self._mode_writes += 1
+        if mode == "lock":
+            # A deliberate lock replaces the one set after a charge and stays.
+            self._set_own_lock(False)
         data = self.data
         pv_quota = data.effective_pv_quota if data else 0
 
@@ -1702,13 +1823,15 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
         self._pending_mode_deadline = time.monotonic() + self.PENDING_TIMEOUT
         self.async_update_listeners()
 
-        if await self._write_with_retry(self._set_mode, mode, pv_quota):
+        accepted = await self._write_with_retry(self._set_mode, mode, pv_quota)
+        if accepted:
             # Keep showing it until a poll reports it (or the timeout ends it).
             self.hass.async_create_task(self._clear_pending_later(self.PENDING_TIMEOUT))
         else:
             self._pending_mode = None
             self.async_update_listeners()
         await self.async_request_refresh()
+        return accepted
 
     async def async_set_pv_quota(self, quota: int) -> None:
         """Write the minimum PV surplus quota while keeping the current mode."""
@@ -1784,6 +1907,7 @@ class EMSHomeCoordinator(DataUpdateCoordinator[EMSHomeData]):
             "streams": self.stream_stats,
             "wallboxes": self.wallbox_diagnostics,
             "wallbox_selection": getattr(self, "_wallbox_mode", None),
+            "locked_after_charge": self._own_lock,
             "live_update_interval": self.LIVE_UPDATE_INTERVAL,
             "last_update": time.time(),
         }

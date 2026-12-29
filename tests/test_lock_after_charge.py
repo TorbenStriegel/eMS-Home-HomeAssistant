@@ -167,24 +167,24 @@ def test_a_failing_write_does_not_break_the_finish_path():
 def test_the_option_is_part_of_the_options_schema():
     """The dialog must offer it, otherwise the option is unreachable.
 
-    The switch sits in the notification section, because it fires together with the
-    end-of-charge message.
+    It has its own section: it controls the wallbox and works without any message.
     """
     import inspect
 
     from custom_components.ems_home import config_flow
     from custom_components.ems_home.const import CONF_LOCK_AFTER_CHARGE
 
-    source = inspect.getsource(config_flow.notify_schema)
+    source = inspect.getsource(config_flow.after_charge_schema)
     assert "CONF_LOCK_AFTER_CHARGE" in source, "the switch is not in the dialog"
+    assert "CONF_LOCK_AFTER_CHARGE" not in inspect.getsource(config_flow.notify_schema)
     assert CONF_LOCK_AFTER_CHARGE == "lock_after_charge"
 
 
-def test_the_option_survives_a_save_without_the_notify_section():
+def test_the_option_survives_a_save_without_its_section():
     """Older flows do not submit the section; the stored value must survive."""
-    from custom_components.ems_home.config_flow import _notify_input as _notify_section
+    from custom_components.ems_home.config_flow import _after_charge_input
     from custom_components.ems_home.const import CONF_LOCK_AFTER_CHARGE
 
     entry = SimpleNamespace(options={CONF_LOCK_AFTER_CHARGE: True})
-    result = _notify_section({}, entry)
+    result = _after_charge_input({}, entry)
     assert result[CONF_LOCK_AFTER_CHARGE] is True

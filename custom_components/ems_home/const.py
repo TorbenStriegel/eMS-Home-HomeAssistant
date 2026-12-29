@@ -37,6 +37,11 @@ CONF_NOTIFY_VEHICLE = "notify_vehicle_entity"
 CONF_NOTIFY_TEST = "notify_test"
 #: Switch the wallbox to "lock" when a charge ends (optional, off by default).
 CONF_LOCK_AFTER_CHARGE = "lock_after_charge"
+#: ... and what happens to that lock once the car is unplugged: keep it, or switch
+#: to one of the charge modes.
+CONF_UNLOCK_AFTER_UNPLUG = "unlock_after_unplug"
+UNLOCK_STAY_LOCKED = "stay_locked"
+UNLOCK_MODES = ("hybrid", "pv", "grid")
 DEFAULT_NOTIFY_ON_START = False
 DEFAULT_NOTIFY_ON_FINISH = True
 DEFAULT_LOCK_AFTER_CHARGE = False

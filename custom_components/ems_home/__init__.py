@@ -37,6 +37,7 @@ from .const import (
     CONF_IDLE_END_SECONDS,
     CONF_NOTIFY_ENABLED,
     CONF_LOCK_AFTER_CHARGE,
+    CONF_UNLOCK_AFTER_UNPLUG,
     CONF_NOTIFY_ON_FINISH,
     CONF_NOTIFY_ON_START,
     CONF_NOTIFY_CHANNEL,
@@ -234,6 +235,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         lock_after_charge=bool(
             options.get(CONF_LOCK_AFTER_CHARGE, DEFAULT_LOCK_AFTER_CHARGE)
         ),
+        unlock_mode=options.get(CONF_UNLOCK_AFTER_UNPLUG),
         notify_vehicle_entity=options.get(CONF_VEHICLE_ENTITY)
         or options.get(CONF_NOTIFY_VEHICLE)
         or None,

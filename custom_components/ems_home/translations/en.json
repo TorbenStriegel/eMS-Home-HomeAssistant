@@ -115,8 +115,7 @@
               "notify_channel": "Category / channel (Android)",
               "notify_importance": "Importance (Android)",
               "notify_icon": "Icon",
-              "notify_tag": "Group (tag)",
-              "lock_after_charge": "Lock the wallbox when a charge ends"
+              "notify_tag": "Group (tag)"
             },
             "data_description": {
               "notify_enabled": "Default: off. You can also trigger your own automation on the events ems_home_charging_started / _finished – leave this off then, or you get two messages.",
@@ -127,8 +126,18 @@
               "notify_channel": "Notification channel name, e.g. “Car” or “Solar”. Empty = the phone's default channel. The channel can then be muted on its own in the companion app.",
               "notify_importance": "min = silent, low = quiet, default = normal, high = sound and heads-up, max = full-screen.",
               "notify_icon": "Icon shown in the notification, e.g. mdi:ev-station.",
-              "notify_tag": "Messages with the same tag replace each other instead of stacking.",
-              "lock_after_charge": "Switches the charge mode to “lock” as soon as a charge ends (the same moment as the message). Default: off. Useful when the wallbox should not stay available after charging; a new charge then has to be started by hand."
+              "notify_tag": "Messages with the same tag replace each other instead of stacking."
+            }
+          },
+          "after_charge": {
+            "name": "After charging (optional)",
+            "data": {
+              "lock_after_charge": "Lock the wallbox when a charge ends",
+              "unlock_after_unplug": "Unlock it again when the car is unplugged"
+            },
+            "data_description": {
+              "lock_after_charge": "Switches the charge mode to “Locked” as soon as a charge ends. Default: off. Useful when the wallbox should not stay available after charging. To charge again, unlock it by hand or let the setting below do it.",
+              "unlock_after_unplug": "As soon as the cable is out of the car, the wallbox switches to this mode and is ready for the next charge. This only lifts the lock set by the switch above, never one you set yourself. If the car is unplugged while it is still charging, the wallbox is not locked and switches to this mode as well. Needs the wallbox live stream."
             }
           },
           "auto": {
@@ -200,7 +209,8 @@
     "error": {
       "auto_needs_source": "Choose a grid export sensor, otherwise the automatic has nothing to watch.",
       "auto_bad_thresholds": "The battery level of path 2 must be lower than the level of path 1.",
-      "pv_only_needs_pv": "Choose the PV production sensor: without it the integration cannot tell solar energy from the house battery."
+      "pv_only_needs_pv": "Choose the PV production sensor: without it the integration cannot tell solar energy from the house battery.",
+      "unlock_needs_evse": "Unlocking needs the wallbox live stream: only the stream reports that the car was unplugged."
     }
   },
   "entity": {
@@ -428,6 +438,14 @@
     }
   },
   "selector": {
+    "unlock_after_unplug": {
+      "options": {
+        "stay_locked": "No, stay locked",
+        "hybrid": "Yes, in Hybrid mode",
+        "pv": "Yes, in PV mode",
+        "grid": "Yes, in Grid mode"
+      }
+    },
     "wallbox": {
       "options": {
         "auto": "Automatic (recommended)"

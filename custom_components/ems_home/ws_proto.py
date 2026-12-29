@@ -332,6 +332,8 @@ EVSE_STATUS_TEXT = {
 
 #: States in which a vehicle is physically connected (1 = no car, 20/21 = error).
 EVSE_PLUGGED_STATES = frozenset({2, 10, 11, 12, 13, 14})
+#: The only state that positively says "no car". Errors and unknown codes do not.
+EVSE_NO_VEHICLE = 1
 
 
 @dataclass
@@ -375,6 +377,11 @@ class EVSEReading:
     @property
     def is_plugged(self) -> bool:
         return self.evse_status in EVSE_PLUGGED_STATES
+
+    @property
+    def no_vehicle(self) -> bool:
+        """The wallbox says that no car is connected – not merely "unknown"."""
+        return self.evse_status == EVSE_NO_VEHICLE
 
     @property
     def is_charging(self) -> bool:

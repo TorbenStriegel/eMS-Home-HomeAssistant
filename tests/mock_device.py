@@ -24,7 +24,7 @@ from test_protocol import channel, gdr_frame  # noqa: E402
 PASSWORD = "geheim"
 ACCESS_TOKEN = "mock-access-token"
 
-STATE = {"mode": "pv", "min_pv": 60, "min_charge": 0, "ev_power_w": 3_466_000}
+STATE = {"mode": "pv", "min_pv": 60, "min_charge": 0, "ev_power_w": 3_466_000, "evse_status": 4}
 
 
 # ---------------------------------------------------------------------------
@@ -140,7 +140,7 @@ async def evse_ws(request: web.Request) -> web.WebSocketResponse:
         return gdr_frame(
             {},
             {
-                "evse_status": ("int", 4),
+                "evse_status": ("int", STATE["evse_status"]),
                 "evse_status_code": ("str", "C1"),
                 "evse_error_code": ("str", "E0"),
                 "evse_serial": ("str", "EMH1-MOCK"),

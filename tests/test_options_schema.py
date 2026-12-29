@@ -362,7 +362,7 @@ def test_every_auto_field_has_a_label_in_every_language():
 def test_optional_sections_say_so_in_every_language():
     """A section that can be left alone should not look mandatory."""
     component = Path(__file__).resolve().parent.parent / "custom_components" / "ems_home"
-    optional = ["tuning", "notify", "auto", "auto_full", "auto_export", "auto_behavior"]
+    optional = ["tuning", "notify", "after_charge", "auto", "auto_full", "auto_export", "auto_behavior"]
     for relative in ("strings.json", "translations/en.json", "translations/de.json"):
         sections = json.loads((component / relative).read_text())["options"]["step"]["init"]["sections"]
         missing = [key for key in optional if "optional" not in sections[key]["name"].lower()]

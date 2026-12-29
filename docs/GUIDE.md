@@ -135,7 +135,9 @@ charged, duration, cost. The segmented bar at the bottom is the mode selector.
 The four modes, in plain words:
 
 - **Locked.** The wallbox will not charge. Use it when the car should stay quiet, for
-  example during a power outage or when it should only charge at work.
+  example during a power outage or when it should only charge at work. The integration
+  can lock the wallbox [after every charge](configuration.md#after-charging) and unlock
+  it when the car leaves.
 - **Grid.** Charge at full power from the grid. Useful when the car must be full by
   morning and the sun will not do it.
 - **PV.** Charge from surplus solar power, under the wallbox's own solar control. The
@@ -660,7 +662,8 @@ mode entity; the integration exposes the same select the card uses.
 | History is empty | History disabled, or no charge has completed since | Check the option, look at the last-charge sensor |
 | Export produces no useful file | The range is empty (a valid file with a warning), the folder is full (an error), or a record was incomplete | Read `warnings` and `skipped`, run `cleanup_exports` |
 | An old month cannot be edited | It was archived | Nothing; the details are gone by design |
-| Charge mode changes by itself | Another automation writes the same select | Disable one of them |
+| Charge mode changes by itself | Another automation writes the same select, or *After charging* is set up | Disable one of them; check **Configure → After charging** |
+| Wallbox stays locked after the car left | It was locked by hand, by an automation or by the automatic release; only the lock set after a charge is lifted | Pick a mode on the card; check **Configure → After charging** |
 | Database grows fast | Verbose logging left on, or rows written by a version before 1.4.2 | Switch verbose logging off; accept the repair *Old diagnostic data* ([details](troubleshooting.md#database-size)) |
 | Wallbox serial number and status alternate | Several wallboxes on one eMS Home | Update to 1.4.2 or later; pick the box under **Configure → Wallbox** ([details](troubleshooting.md#more-than-one-wallbox)) |
 

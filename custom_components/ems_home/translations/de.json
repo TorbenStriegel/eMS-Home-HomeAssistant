@@ -115,8 +115,7 @@
               "notify_channel": "Kategorie / Kanal (Android)",
               "notify_importance": "Wichtigkeit (Android)",
               "notify_icon": "Symbol",
-              "notify_tag": "Gruppe (Tag)",
-              "lock_after_charge": "Nach Ladeende Wallbox sperren"
+              "notify_tag": "Gruppe (Tag)"
             },
             "data_description": {
               "notify_enabled": "Standard: aus. Alternativ die Events ems_home_charging_started / _finished in einer Automation nutzen – dann hier aus lassen, sonst kommen zwei Nachrichten.",
@@ -127,8 +126,18 @@
               "notify_channel": "Name des Benachrichtigungskanals, z. B. „Auto“ oder „Solar“. Leer = Standardkanal des Handys. Der Kanal lässt sich danach in der Companion-App einzeln stummschalten.",
               "notify_importance": "min = lautlos, low = leise, default = normal, high = mit Ton oben, max = mit Vollbild-Hinweis.",
               "notify_icon": "Icon, das in der Benachrichtigung erscheint, z. B. mdi:ev-station.",
-              "notify_tag": "Meldungen mit gleichem Tag ersetzen sich gegenseitig, statt sich zu stapeln.",
-              "lock_after_charge": "Schaltet den Lademodus auf „lock“, sobald ein Ladevorgang endet (gleicher Moment wie die Nachricht). Standard: aus. Praktisch, wenn die Wallbox nach dem Laden nicht frei zugänglich sein soll; ein neuer Ladevorgang muss dann von Hand gestartet werden."
+              "notify_tag": "Meldungen mit gleichem Tag ersetzen sich gegenseitig, statt sich zu stapeln."
+            }
+          },
+          "after_charge": {
+            "name": "Nach dem Laden (optional)",
+            "data": {
+              "lock_after_charge": "Nach Ladeende Wallbox sperren",
+              "unlock_after_unplug": "Beim Abstecken wieder entsperren"
+            },
+            "data_description": {
+              "lock_after_charge": "Schaltet den Lademodus auf „Gesperrt“, sobald ein Ladevorgang endet. Standard: aus. Praktisch, wenn die Wallbox nach dem Laden nicht frei zugänglich sein soll. Zum erneuten Laden entsperrst du sie von Hand oder überlässt das der Einstellung darunter.",
+              "unlock_after_unplug": "Sobald das Kabel vom Auto abgezogen ist, wechselt die Wallbox in diesen Modus und ist bereit für die nächste Ladung. Aufgehoben wird nur die Sperre aus dem Schalter darüber, nie eine, die du selbst gesetzt hast. Wird das Auto noch während des Ladens abgesteckt, sperrt die Wallbox gar nicht erst und wechselt ebenfalls in diesen Modus. Braucht den Livestream der Wallbox."
             }
           },
           "auto": {
@@ -200,7 +209,8 @@
     "error": {
       "auto_needs_source": "Bitte einen Einspeise-Sensor wählen, sonst hat die Automatik nichts zu beobachten.",
       "auto_bad_thresholds": "Der Hausakku-Wert von Weg 2 muss unter dem Wert von Weg 1 liegen.",
-      "pv_only_needs_pv": "Bitte den Sensor für die PV-Erzeugung wählen: Ohne ihn lässt sich PV-Strom nicht vom Hausakku unterscheiden."
+      "pv_only_needs_pv": "Bitte den Sensor für die PV-Erzeugung wählen: Ohne ihn lässt sich PV-Strom nicht vom Hausakku unterscheiden.",
+      "unlock_needs_evse": "Das Entsperren braucht den Livestream der Wallbox: Nur er meldet, dass das Auto abgesteckt wurde."
     }
   },
   "entity": {
@@ -428,6 +438,14 @@
     }
   },
   "selector": {
+    "unlock_after_unplug": {
+      "options": {
+        "stay_locked": "Nein, gesperrt lassen",
+        "hybrid": "Ja, im Modus Hybrid",
+        "pv": "Ja, im Modus PV",
+        "grid": "Ja, im Modus Netz"
+      }
+    },
     "wallbox": {
       "options": {
         "auto": "Automatisch (empfohlen)"

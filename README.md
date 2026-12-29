@@ -20,7 +20,7 @@ every option, entity and service.
 - ⚡ **Live smart meter** – grid power (total + per phase), voltage, current, frequency, energy import/export, reactive power, power factor
 - 🚗 **Wallbox live stream** – status, session duration, session energy, total energy, serial, hardware current limit, error code
 - 🔌 **EV charging power** – total and per phase, plus a curtailment setpoint
-- 🎛️ **Charge mode control** – Grid / PV / Hybrid / Lock as a select entity
+- 🎛️ **Charge mode control** – Grid / PV / Hybrid / Lock as a select entity; optionally locked after a charge and unlocked when the car leaves
 - ☀️ **PV quota slider** – minimum PV surplus in 10 % steps (as in the original web UI), shown in hybrid mode where it applies
 - 🖥️ **Device health** – CPU load/temperature, RAM and flash usage as diagnostic entities
 - 🩺 **Connection diagnostics** – live-stream connectivity binary sensors, frame counters and a full diagnostics download

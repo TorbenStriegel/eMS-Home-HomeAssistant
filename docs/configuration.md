@@ -19,7 +19,7 @@ address change or a password change.
 ## Options
 
 All of these live under **Configure**. The collapsed sections (*Charging
-detection*, *Notifications*, *Charging history*) keep the dialog short.
+detection*, *Notifications*, *After charging*, *Charging history*) keep the dialog short.
 
 **Connection**
 
@@ -100,6 +100,27 @@ while nothing is plugged in leaves the last name on the card.
 | **Send a test notification now** | tick it and save: a sample message with the last session's values goes to that service immediately. Nothing is written to the device. | off |
 | … when a charge starts | short message with mode and price | off |
 | … when a charge ends | cost, energy, duration, grid/PV share | on |
+
+<a id="after-charging"></a>
+**After charging** (collapsed) – lock the wallbox, and unlock it when the car leaves
+
+| Option | Meaning | Default |
+|---|---|---|
+| Lock the wallbox when a charge ends (`lock_after_charge`) | Switches the mode to *Locked* when a confirmed charge ends, never at the start. Works without notifications | off |
+| Unlock it again when the car is unplugged (`unlock_after_unplug`) | *No, stay locked*, or the mode the wallbox switches to: *Hybrid*, *PV* or *Grid*. Needs the wallbox stream | No, stay locked |
+
+With both set, a full car cannot start drawing power again, and the next car finds the
+wallbox ready:
+
+- The wallbox is unlocked about ten seconds after the cable is out of the car. The wait
+  filters single wrong readings; a car that is plugged in again within that time finds the
+  wallbox still locked.
+- Only the lock that was set after a charge is lifted. If you, an automation or the
+  automatic release locked the wallbox, it stays locked.
+- If the car is unplugged while it is still charging, the wallbox is not locked. It
+  switches to the chosen mode about a minute later, once the charge counts as finished.
+- A restart of Home Assistant in between does not matter. If the wallbox does not accept
+  the change, it is tried again every minute.
 
 **Charging history** (collapsed, see [Charging history](history.md))
 

@@ -52,6 +52,7 @@ from .const import (
     CONF_NOTIFY_SERVICE,
     CONF_NOTIFY_TAG,
     CONF_LOCK_AFTER_CHARGE,
+    CONF_UNLOCK_AFTER_UNPLUG,
     CONF_NOTIFY_TEST,
     CONF_NOTIFY_VEHICLE,
     CONF_VEHICLE_ENTITY,
@@ -96,6 +97,8 @@ from .const import (
     MAX_SCAN_INTERVAL,
     MIN_LIVE_UPDATE_INTERVAL,
     MIN_SCAN_INTERVAL,
+    UNLOCK_MODES,
+    UNLOCK_STAY_LOCKED,
     WALLBOX_AUTO,
 )
 from .ems_home_api import EMSHomeHTTP
@@ -304,6 +307,7 @@ class EMSHomeOptionsFlow(OptionsFlow):
             tuning = user_input.get("tuning") or {}
             history = user_input.get("history") or {}
             notify = _notify_input(user_input, entry)
+            after_charge = _after_charge_input(user_input, entry)
             auto = _auto_input(user_input, entry)
             if auto[CONF_AUTO_CHARGE_ENABLED] and not auto[CONF_AUTO_SURPLUS_ENTITY]:
                 errors["base"] = "auto_needs_source"
@@ -318,6 +322,13 @@ class EMSHomeOptionsFlow(OptionsFlow):
             if pv_only and not user_input.get(CONF_PV_POWER_ENTITY):
                 # Without the sensor every charge would silently count as grid energy.
                 errors[CONF_PV_POWER_ENTITY] = "pv_only_needs_pv"
+            if (
+                after_charge[CONF_LOCK_AFTER_CHARGE]
+                and after_charge[CONF_UNLOCK_AFTER_UNPLUG] != UNLOCK_STAY_LOCKED
+                and not user_input.get(CONF_ENABLE_EVSE, True)
+            ):
+                # Only the stream says that the car left: the lock would stay forever.
+                errors[CONF_ENABLE_EVSE] = "unlock_needs_evse"
             send_test = bool(notify.pop(CONF_NOTIFY_TEST, False))
             data = {
                 CONF_MIN_CYCLE_POWER: tuning.get(
@@ -348,6 +359,7 @@ class EMSHomeOptionsFlow(OptionsFlow):
                     CONF_DEBUG_LOGGING, DEFAULT_DEBUG_LOGGING
                 ),
                 **notify,
+                **after_charge,
                 **auto,
                 # Missing sections must not reset previously stored options.
                 CONF_HISTORY_ENABLED: history.get(
@@ -442,7 +454,6 @@ def _notify_input(user_input: dict, entry: ConfigEntry | None = None) -> dict:
                 CONF_NOTIFY_ON_START,
                 CONF_NOTIFY_ON_FINISH,
                 CONF_NOTIFY_VEHICLE,
-                CONF_LOCK_AFTER_CHARGE,
             )
             if key in opts
         }
@@ -463,8 +474,27 @@ def _notify_input(user_input: dict, entry: ConfigEntry | None = None) -> dict:
             section.get(CONF_NOTIFY_ON_FINISH, DEFAULT_NOTIFY_ON_FINISH)
         ),
         CONF_NOTIFY_VEHICLE: section.get(CONF_NOTIFY_VEHICLE) or None,
+    }
+
+
+def _stored_unlock(options: Any) -> str:
+    """The stored choice, or "stay locked" for anything the form cannot show."""
+    value = options.get(CONF_UNLOCK_AFTER_UNPLUG)
+    return value if value in UNLOCK_MODES else UNLOCK_STAY_LOCKED
+
+
+def _after_charge_input(user_input: dict, entry: ConfigEntry) -> dict:
+    """What happens to the wallbox after a charge; a missing section changes nothing."""
+    section = user_input.get("after_charge") or {}
+    return {
         CONF_LOCK_AFTER_CHARGE: bool(
-            section.get(CONF_LOCK_AFTER_CHARGE, DEFAULT_LOCK_AFTER_CHARGE)
+            section.get(
+                CONF_LOCK_AFTER_CHARGE,
+                entry.options.get(CONF_LOCK_AFTER_CHARGE, DEFAULT_LOCK_AFTER_CHARGE),
+            )
+        ),
+        CONF_UNLOCK_AFTER_UNPLUG: section.get(
+            CONF_UNLOCK_AFTER_UNPLUG, _stored_unlock(entry.options)
         ),
     }
 
@@ -654,13 +684,29 @@ def notify_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
                     opts.get(CONF_NOTIFY_ON_FINISH, DEFAULT_NOTIFY_ON_FINISH)
                 ),
             ): bool,
+        }
+    )
+
+
+def after_charge_schema(entry: ConfigEntry) -> vol.Schema:
+    """Lock the wallbox after a charge, and unlock it when the car leaves."""
+    return vol.Schema(
+        {
             vol.Optional(
                 CONF_LOCK_AFTER_CHARGE,
                 default=bool(
-                    opts.get(CONF_LOCK_AFTER_CHARGE, DEFAULT_LOCK_AFTER_CHARGE)
+                    entry.options.get(CONF_LOCK_AFTER_CHARGE, DEFAULT_LOCK_AFTER_CHARGE)
                 ),
             ): bool,
-
+            vol.Optional(
+                CONF_UNLOCK_AFTER_UNPLUG, default=_stored_unlock(entry.options)
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[UNLOCK_STAY_LOCKED, *UNLOCK_MODES],
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                    translation_key=CONF_UNLOCK_AFTER_UNPLUG,
+                )
+            ),
         }
     )
 
@@ -847,6 +893,9 @@ def options_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
             ),
             vol.Optional("notify"): section(
                 notify_schema(entry, hass), {"collapsed": True}
+            ),
+            vol.Optional("after_charge"): section(
+                after_charge_schema(entry), {"collapsed": True}
             ),
             vol.Optional("auto"): section(
                 vol.Schema(
