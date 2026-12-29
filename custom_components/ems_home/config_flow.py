@@ -698,7 +698,9 @@ def after_charge_schema(entry: ConfigEntry) -> vol.Schema:
                     entry.options.get(CONF_LOCK_AFTER_CHARGE, DEFAULT_LOCK_AFTER_CHARGE)
                 ),
             ): bool,
-            vol.Optional(
+            # Required: the form then offers no "clear" button. "Stay locked" is a
+            # choice of its own, and an emptied field would keep the old mode.
+            vol.Required(
                 CONF_UNLOCK_AFTER_UNPLUG, default=_stored_unlock(entry.options)
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(

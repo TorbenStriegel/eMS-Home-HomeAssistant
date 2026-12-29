@@ -536,7 +536,9 @@ The card and the integration share a version; if the card is newer than the inte
 a button can be missing.
 
 A HACS update replaces the files; restart Home Assistant afterwards so the new
-integration and card are loaded. A running charge is not interrupted by the reload; the
+integration and card are loaded. Then reload the browser page, or close the app completely
+and open it again: until then it shows the old texts, and new options appear with internal
+names such as `after_charge`. A running charge is not interrupted by the reload; the
 wallbox keeps doing what it was told.
 
 ### Storage

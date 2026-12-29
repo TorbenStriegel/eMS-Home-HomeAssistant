@@ -136,8 +136,8 @@
               "unlock_after_unplug": "Unlock it again when the car is unplugged"
             },
             "data_description": {
-              "lock_after_charge": "Switches the charge mode to “Locked” as soon as a charge ends. Default: off. Useful when the wallbox should not stay available after charging. To charge again, unlock it by hand or let the setting below do it.",
-              "unlock_after_unplug": "As soon as the cable is out of the car, the wallbox switches to this mode and is ready for the next charge. This only lifts the lock set by the switch above, never one you set yourself. If the car is unplugged while it is still charging, the wallbox is not locked and switches to this mode as well. Needs the wallbox live stream."
+              "lock_after_charge": "Switches the wallbox to “Locked” as soon as a charge ends. Useful when nobody should simply keep charging afterwards. Default: off.",
+              "unlock_after_unplug": "As soon as the cable is out of the car, the wallbox switches to this mode and is ready for the next charge. Only works together with the switch above: if you locked the wallbox yourself, it stays locked. If you unplug while the car is still charging, the wallbox is not locked and switches straight to this mode. Needs the wallbox live stream."
             }
           },
           "auto": {

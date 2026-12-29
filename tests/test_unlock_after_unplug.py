@@ -424,6 +424,18 @@ def test_the_choice_is_stored_and_survives_a_save_without_its_section():
     assert {key: again[key] for key in section} == section
 
 
+def test_the_choice_cannot_be_cleared():
+    """A cleared field would silently keep the old mode; "stay locked" is in the list."""
+    from custom_components.ems_home.config_flow import after_charge_schema
+
+    schema = after_charge_schema(SimpleNamespace(options={"unlock_after_unplug": "grid"})).schema
+    field = next(key for key in schema if key == "unlock_after_unplug")
+    assert type(field).__name__ == "Required" and field.default() == "grid"
+    stored = {"lock_after_charge": True, "unlock_after_unplug": "grid"}
+    off = {"lock_after_charge": True, "unlock_after_unplug": "stay_locked"}
+    assert submit(stored, {"after_charge": off})["data"]["unlock_after_unplug"] == "stay_locked"
+
+
 def test_unlocking_needs_the_wallbox_stream(monkeypatch):
     seen = {}
     monkeypatch.setattr(

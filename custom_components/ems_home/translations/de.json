@@ -136,8 +136,8 @@
               "unlock_after_unplug": "Beim Abstecken wieder entsperren"
             },
             "data_description": {
-              "lock_after_charge": "Schaltet den Lademodus auf „Gesperrt“, sobald ein Ladevorgang endet. Standard: aus. Praktisch, wenn die Wallbox nach dem Laden nicht frei zugänglich sein soll. Zum erneuten Laden entsperrst du sie von Hand oder überlässt das der Einstellung darunter.",
-              "unlock_after_unplug": "Sobald das Kabel vom Auto abgezogen ist, wechselt die Wallbox in diesen Modus und ist bereit für die nächste Ladung. Aufgehoben wird nur die Sperre aus dem Schalter darüber, nie eine, die du selbst gesetzt hast. Wird das Auto noch während des Ladens abgesteckt, sperrt die Wallbox gar nicht erst und wechselt ebenfalls in diesen Modus. Braucht den Livestream der Wallbox."
+              "lock_after_charge": "Schaltet die Wallbox auf „Gesperrt“, sobald ein Ladevorgang endet. Praktisch, wenn danach niemand einfach weiterladen soll. Standard: aus.",
+              "unlock_after_unplug": "Sobald das Kabel vom Auto abgezogen ist, schaltet die Wallbox in diesen Modus und ist bereit für die nächste Ladung. Wirkt nur zusammen mit dem Schalter darüber: Hast du selbst gesperrt, bleibt sie gesperrt. Steckst du schon während des Ladens ab, wird nicht gesperrt, sondern gleich dieser Modus eingestellt. Braucht den Livestream der Wallbox."
             }
           },
           "auto": {

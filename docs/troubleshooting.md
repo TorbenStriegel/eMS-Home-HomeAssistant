@@ -8,6 +8,7 @@
 | Everything `unavailable` | Host/port wrong or the device unreachable. Use **Reconfigure** on the entry to change host or port (the connection is verified before saving); poll interval and timeouts live under **Configure**. |
 | `timeout` while polling | The eMS Home is a small embedded server. Raise **Request timeout** to 20 s and the poll interval to 30 s. |
 | Password rejected | Use the **Re-authenticate** flow. |
+| **Configure** shows internal names such as `after_charge` after an update | The app or browser still holds the texts from before the update. Reload the page, or close the app completely and open it again. |
 | Values freeze | Check the `…live_stream` binary sensors and their `last_error` attribute. |
 | The database grows fast | See [Database size](#database-size). |
 | Serial number and status of the wallbox keep changing | Several wallboxes on one eMS Home – see [More than one wallbox](#more-than-one-wallbox). |
