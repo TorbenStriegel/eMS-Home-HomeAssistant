@@ -120,8 +120,9 @@ it first and whatever the meter reports as import is attributed to the car next,
 capped at its own draw. It is an estimate – the house draws from the same meter –
 and the session-energy sensor says so with `split_estimated: true`.
 
-**Optional sensors make the split better, not exact.** Under *Configure* you can
-point the integration at your inverter and your battery; it then compares own
+**Optional sensors make the split better, not exact.** Under
+[**Configure → Solar power and home battery (optional)**](configuration.md#solar-power-and-home-battery-optional)
+you can point the integration at your inverter and your battery; it then compares own
 generation with the charging power for every sample instead of guessing from the
 meter alone:
 

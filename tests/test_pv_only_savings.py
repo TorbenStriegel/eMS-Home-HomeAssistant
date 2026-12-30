@@ -98,7 +98,7 @@ def submit(options, submitted):
         services=SimpleNamespace(async_services=lambda: {}), data={},
     )
     flow.handler = entry.entry_id
-    return asyncio.run(flow.async_step_init(options_schema(entry)(submitted)))
+    return asyncio.run(flow.async_step_init(options_schema(entry)({"solar": submitted})))
 
 
 def test_the_switch_is_off_until_chosen_and_then_stored():
@@ -113,13 +113,13 @@ def test_the_switch_needs_the_pv_sensor(monkeypatch):
     seen = {}
     monkeypatch.setattr(EMSHomeOptionsFlow, "async_show_form", lambda self, **kw: seen.update(kw) or {"type": "form"})
     assert submit({}, {"pv_only_savings": True})["type"] == "form"
-    assert seen["errors"] == {"pv_power_entity": "pv_only_needs_pv"}
+    assert seen["errors"] == {"solar": "pv_only_needs_pv"}
 
 
 @pytest.mark.parametrize("relative", ["strings.json", "translations/en.json", "translations/de.json"])
 def test_the_switch_and_its_error_are_translated(relative):
     options = json.loads((COMPONENT / relative).read_text())["options"]
-    step = options["step"]["init"]
+    step = options["step"]["init"]["sections"]["solar"]
     assert step["data"]["pv_only_savings"] and step["data_description"]["pv_only_savings"]
     assert options["error"]["pv_only_needs_pv"]
 

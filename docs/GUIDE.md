@@ -93,10 +93,23 @@ new password goes in through **Reconfigure** on the integration page.
 |---|---|
 | Grid power | Positive is import, negative is export. This is the house meter, not the wallbox |
 | PV power, battery power | Your existing sensors, shown because you mapped them in the options. Not created by the integration |
-| Wallbox status | `available`, `charging`, `locked`, and the raw device state as an attribute |
-| Charging power, session energy, session duration | What the car is drawing right now |
+| Wallbox status | The device's status, e.g. `available`, `charging`, `paused` or `finished`; `status_raw` carries the numeric code |
+| EV charging state | Derived `idle`, `charging` or `locked`; `locked` takes priority when the mode is `lock` |
+| Charging power | What the car is drawing right now, in kW |
+| Session energy and duration | Accumulated energy and actual charging time for the current or last charge, retained after it ends |
 | Charge mode | The wallbox's mode: `lock`, `grid`, `pv`, `hybrid` |
 | PV quota | The minimum solar share the wallbox must use in hybrid mode (0-100 %, 10 % steps) |
+
+These are different views, not competing statuses. A wallbox status of `paused`
+(raw 12) can coexist with derived charging state `locked` and confirmed charge
+mode `lock`, including after a normal grid charge. `paused` alone does not tell
+you why power stopped, whether the cable was removed or whether a cable latch
+is locked. Check live power, mode and the [plug status](troubleshooting.md#wallbox-status-values)
+together; retained session energy and duration are not live power readings.
+
+Open **Configure** to check your prices. Only **Electricity prices and costs**
+is open at first. The [options reference](configuration.md#options) follows the
+same order as the dialog, from prices to connection settings and diagnostics.
 
 Sensors go `unavailable` when the device is unreachable for longer than the stream
 timeout. A short reconnect does not blank them, on purpose: an automation that
@@ -110,12 +123,30 @@ triggers on `unavailable` should not fire because the Wi-Fi blinked.
    options call this out separately. Check both at a moment when you know whether the
    house is importing or exporting.
 2. **The tariffs.** The grid price defaults to `0.35 €/kWh`, the value of your own
-   solar energy to `0.00 €/kWh`. Set both in the integration options, or the cost
-   line is a number with the wrong basis. A card can override them for its display.
-3. **One real charge.** Charge for a few minutes, switch to *Locked*, and look at the
-   last session. A session starts after a minute above 1 kW and ends after five
-   minutes without power by default, so a one-minute test would prove nothing. If
-   energy and duration look plausible, the sensors and the thresholds are fine.
+   solar energy to `0.00 €/kWh`. Set both under **Configure → Electricity prices and costs**,
+   or the cost line is a number with the wrong basis. A card can override them for its display.
+3. **One real charge, without manually locking.** Leave **Automatic** off for this
+   check. Charge for several minutes; by default the session needs at least 1 kW
+   for 60 s to qualify. Let the car stop drawing power while it stays plugged in.
+   Wait for session end: by default **five minutes at or below the 0.35 kW noise
+   floor, plus up to one poll** (20 s). Check the retained energy and duration.
+
+   To test the optional after-charging behaviour at the same time, enable
+   **Automatically lock the wallbox after charging** under
+   [**After charging (optional)**](configuration.md#after-charging) before the charge:
+
+   - At session end, check the **charge-mode sensor**, not only the selector: it
+     must confirm `lock`. The wallbox stays locked while the car remains plugged in.
+   - If **Charge mode after unplugging** is **Grid**, **Hybrid** or **PV**, unplug
+     for about **10 seconds**, then check that the sensor confirms that mode. With
+     **Stay locked**, it remains locked. Only the lock set after this charge is
+     released; a manually selected lock is intentionally not a valid test.
+   - If you unplug while charging instead, allow roughly **one minute** at the
+     default poll interval for session-end confirmation. With a charging mode
+     chosen, it goes straight to that mode without first locking.
+
+   This is a charging restriction, not a cable-latch test. For ownership and raw
+   status checks, see [After-charging lock and unplugging](troubleshooting.md#after-charging-lock-and-unplugging).
 
 ---
 
@@ -136,8 +167,8 @@ The four modes, in plain words:
 
 - **Locked.** The wallbox will not charge. Use it when the car should stay quiet, for
   example during a power outage or when it should only charge at work. The integration
-  can lock the wallbox [after every charge](configuration.md#after-charging) and unlock
-  it when the car leaves.
+  can lock the wallbox [after a confirmed charge](configuration.md#after-charging) and,
+  if configured, release its own lock when the car leaves. It does not operate a cable latch.
 - **Grid.** Charge at full power from the grid. Useful when the car must be full by
   morning and the sun will not do it.
 - **PV.** Charge from surplus solar power, under the wallbox's own solar control. The
@@ -225,13 +256,15 @@ and goes back to watching.
 
 After the release, the wallbox controls the current as usual. The integration observes
 the charge and records it; it does not adjust the current and does not lock the
-wallbox again when the export falls.
+wallbox again when the export falls. The separate [After charging](configuration.md#after-charging)
+option can still lock it when that session ends. Enabling or arming Automatic is
+not required for this end-of-charge lock.
 
 ### Setting it up
 
 Everything lives in **Settings → Devices & Services → ABL eMS Home → Configure →
-Automatic charge release**. Host, port and password are not in that form; they belong to
-**Reconfigure**, which is the entry's other dialog.
+Automatic charge release for surplus solar (optional)**. Host, port and password
+are not in that form; they belong to **Reconfigure**, the entry's other dialog.
 
 Two definitions first, because the table uses them:
 
@@ -250,25 +283,27 @@ The release has **two paths**, and one of them is enough:
 
 The two battery numbers belong to different paths. The minimum only limits path 2:
 the dialog insists that the path-1 level is higher, so a battery at the path-1 level
-is always above the minimum too. The dialog is built the same way: the sensors first,
-then **Path 1: house battery charged – only with a battery sensor**, **Path 2: enough export** and **Release
-behaviour**.
+is always above the minimum too. All automatic settings are in one collapsed
+section: setup and sensors, the Path 1 threshold, the three Path 2 thresholds,
+then release behaviour. **Path 1** and **Path 2** prefix the individual fields,
+not separate groups. The [configuration reference](configuration.md#automatic-charge-release-optional)
+follows the same order.
 
 No house battery? Leave the battery sensor empty. Path 1 then does not exist, and
 path 2 has no battery condition: the export alone decides.
 
 | Option | What to enter | Default |
 |---|---|---|
-| Set up the automatic release | Creates the switch, the state sensor and the problem sensor | off |
-| Grid export power (sensor) | What flows into the grid, positive while exporting; W or kW, the sensor's unit is read. This integration's own *Grid power export* sensor fits; it ships disabled, so enable it under the device's entities first, then the dialog suggests it. A grid sensor that reports export as a negative value never releases | – |
-| House battery level (sensor, optional) | State of charge of the house battery, in %. Not the car. Empty means no house battery | - |
-| External control takes priority | While this entity is on, unknown, unavailable or missing, nothing is written | - |
-| Path 1: release when the house battery is at least | From exactly this value on, without waiting for export. The export sensor still has to report a value. 100 waits for a completely full battery | 90 % |
-| Path 2: export at least | This value or more, always in W | 4000 W |
-| Path 2: … without interruption for | A dip below the threshold, a missing value or a car unplugged for more than a minute restarts the wait. 0 releases on the first reading | 120 s |
-| Path 2: … while the house battery is above | Strictly above: at or below this, the export does not count and the wait restarts | 50 % |
-| Charge with solar power only | After the release, choose PV instead of hybrid | off |
-| Release even without a vehicle | Do not check the plug; the order can be used up before the car arrives | off |
+| Set up automatic charge release | Creates the switch, the state sensor and the problem sensor | off |
+| Grid export power | What flows into the grid, positive while exporting; W or kW, the sensor's unit is read. This integration's own *Grid power export* sensor fits; it ships disabled, so enable it under the device's entities first, then the dialog suggests it. A negative export value cannot qualify Path 2 | – |
+| Home battery level (optional) | State of charge of the house battery, in %. Not the car. Empty means no house battery | - |
+| External control takes priority (optional) | While this entity is on, unknown, unavailable or missing, nothing is written | - |
+| Path 1: home battery at least (%) | From exactly this value on, without waiting for export. The export sensor still has to report a value. 100 waits for a completely full battery | 90 % |
+| Path 2: export at least (W) | This value or more, always in W | 4000 W |
+| Path 2: continuous export (seconds) | A dip below the threshold, a missing value or a car unplugged for more than a minute restarts the wait. 0 releases on the first reading | 120 s |
+| Path 2: home battery above (%) | Strictly above: at or below this, the export does not count and the wait restarts | 50 % |
+| Use solar power only after release | Choose PV instead of hybrid | off |
+| Allow release without a car connected | Do not check the plug; the order can be used up before the car arrives | off |
 
 Choose an export threshold and hold duration that match your available surplus and how
 stable it is. A threshold below your usual cloudy-afternoon export will qualify too
@@ -282,9 +317,12 @@ checked, so a running charge is not interrupted when the house battery empties.
 
 ### The conditions, together
 
-The automatic checks in this order on every evaluation:
+A blocking guard prevents mode writes. Once the requested lock is confirmed, the
+automatic checks device data and the confirmed mode before the release inputs.
+Missing device data resets the export wait; a confirmed mode other than `lock`
+cancels the order. The release then needs:
 
-1. **The car is plugged in**, unless *Release even without a vehicle* is on. Without a
+1. **The car is plugged in**, unless *Allow release without a car connected* is on. Without a
    car the order waits (`No vehicle`), and the export wait starts again once the car is
    back, because a dip in between would have gone unseen. A car that reads unplugged
    for less than a minute after it was plugged in still counts as plugged for the wait,
@@ -294,6 +332,8 @@ The automatic checks in this order on every evaluation:
 2. **Data is known.** The battery level (if a battery sensor is set), the export power
    and, unless you allowed a release without a vehicle, the plug state. A missing
    value is not treated as zero.
+   A configured battery at or below the Path 2 minimum restarts the export wait;
+   Path 1 cannot hold there either, because its threshold is always higher.
 3. **One path holds.** Path 1: the battery is at least at the path-1 level. Path 2: the
    battery is above the path-2 level and the export stayed at or above the threshold
    for the required duration, without interruption.
@@ -323,6 +363,13 @@ A car that is not plugged in keeps the order waiting (`No vehicle`) unless you a
 a release without a vehicle. With that option, the release can be consumed before a
 vehicle is connected; the plug state is then not checked.
 
+Only raw status 1 positively means no vehicle. Raw 2 and 10-14 mean plugged;
+unknown and error codes do not prove unplugging. The automatic currently treats
+all codes outside the plugged set as not plugged, with the one-minute debounce
+above after a car was seen. Its `No vehicle` state is therefore not a physical
+cable diagnosis. The separate after-charging unlock requires raw 1 for about
+10 s ([status reference](troubleshooting.md#wallbox-status-values)).
+
 If the wallbox changed the mode behind its back, the integration does not fight for
 it. It reports `External control` and stays out of the way. The same happens while your
 guard entity is on: nothing is written, and even switching the automatic off only
@@ -337,7 +384,7 @@ clears the order instead of sending a mode.
 | `armed` | Holding the lock, watching the conditions | Wait |
 | `waiting_soc` | The battery is at or below the path-2 level, so neither path can hold | Wait for the sun |
 | `waiting_surplus` | Not enough export (yet), the card names the missing watts | Wait |
-| `blocked_no_vehicle` | Armed, but no car | Plug in, or allow a release without one |
+| `blocked_no_vehicle` | Armed, but no confirmed plugged vehicle for release | Check the raw status; plug in, or allow a release without one |
 | `starting` | The release was sent, waiting for confirmation | A few seconds |
 | `released` | Released, no current flowing yet | Check the car |
 | `charging` | The car is charging | Nothing |
@@ -617,8 +664,8 @@ individual charges are not in `sessions`.
 ### A few recipes
 
 **Charge with solar power, automatically, when the sun is there.** Set the automatic up
-with the export sensor and, if you have one, the house battery level. Leave *Charge with solar power only*
-off if you want hybrid after the release, or turn it on for pure PV. Arm it in the
+with the export sensor and, if you have one, the house battery level. Leave
+*Use solar power only after release* off for Hybrid, or turn it on for PV. Arm it in the
 evening with an automation, or tap the button when you plug in. The integration does not
 read the car's state of charge; the car stops the charge at its own limit, and the
 session ends when no power flows.
@@ -664,14 +711,16 @@ mode entity; the integration exposes the same select the card uses.
 | History is empty | History disabled, or no charge has completed since | Check the option, look at the last-charge sensor |
 | Export produces no useful file | The range is empty (a valid file with a warning), the folder is full (an error), or a record was incomplete | Read `warnings` and `skipped`, run `cleanup_exports` |
 | An old month cannot be edited | It was archived | Nothing; the details are gone by design |
-| Charge mode changes by itself | Another automation writes the same select, or *After charging* is set up | Disable one of them; check **Configure → After charging** |
-| Wallbox stays locked after the car left | It was locked by hand, by an automation or by the automatic release; only the lock set after a charge is lifted | Pick a mode on the card; check **Configure → After charging** |
+| Charge mode changes by itself | Automatic was armed/released, another automation writes the select, or *After charging* is set up | Distinguish the one-shot hold from the end-of-charge action; check [After charging](configuration.md#after-charging) and avoid competing writers |
+| Wallbox says `paused`, charging state says `locked` | Raw status and derived charging state describe different things | Check the confirmed mode and live power; `paused` (12) with `lock` can be normal ([details](troubleshooting.md#wallbox-status-values)) |
+| Wallbox stays locked after the car left | Stay locked selected, no confirmed raw 1, or the lock is not owned by After charging | Check the stream, selected mode and `connection.locked_after_charge`; use the [lock checklist](troubleshooting.md#after-charging-lock-and-unplugging) |
 | Database grows fast | Verbose logging left on, or rows written by a version before 1.4.2 | Switch verbose logging off; accept the repair *Old diagnostic data* ([details](troubleshooting.md#database-size)) |
-| Wallbox serial number and status alternate | Several wallboxes on one eMS Home | Update to 1.4.2 or later; pick the box under **Configure → Wallbox** ([details](troubleshooting.md#more-than-one-wallbox)) |
+| Wallbox serial number and status alternate | Several wallboxes on one eMS Home | Update to 1.4.2 or later; pick the box under **Configure → Connection and diagnostics (advanced) → Wallbox** ([details](troubleshooting.md#more-than-one-wallbox)) |
 
-Logs: **Settings → System → Logs**, filter for `ems_home`. Verbose logging is an option;
-turn it on for a day when something is odd, then off again, because it writes a summary
-every minute and stores the stream counters in the database with every live update.
+Logs: **Settings → System → Logs**, filter for `ems_home`. Verbose logging is under
+**Configure → Connection and diagnostics (advanced)**. Switch it off again after
+troubleshooting. It adds frequent database writes and, at the default poll interval,
+a stream summary about once a minute.
 
 ---
 

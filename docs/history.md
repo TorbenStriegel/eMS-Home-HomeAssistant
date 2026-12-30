@@ -252,7 +252,7 @@ it back; the figures at the top always add up the cars that are switched on. The
   comparison does not change its members. Charges without a car name appear as
   **Ohne Fahrzeug** / *No vehicle*: all rows together are always the full total.
 - A car needs a name to show up. Names come from the vehicle sensor
-  (**Configure → Vehicle sensor**); correct a wrong one with `ems_home.update_session`.
+  ([**Configure → Vehicle identification (optional) → Vehicle name sensor**](configuration.md#vehicle-identification-optional)); correct a wrong one with `ems_home.update_session`.
 
 ## History services
 

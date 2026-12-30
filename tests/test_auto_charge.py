@@ -268,10 +268,12 @@ def test_the_form_keeps_stored_values_when_a_section_is_missing():
             CONF_AUTO_NO_VEHICLE: "allow_release",
         }
     )
-    # Only the threshold section was submitted.
-    values = _auto_input(
-        {"auto_export": {CONF_AUTO_SURPLUS_START: 5000}}, entry
-    )
+    # Changing a different section leaves all automatic settings intact.
+    values = _auto_input({"prices": {"grid_price": 0.37}}, entry)
+    assert values == entry.options
+    values = _auto_input({"auto": {
+        CONF_AUTO_SURPLUS_ENTITY: "sensor.export", CONF_AUTO_SURPLUS_START: 5000,
+    }}, entry)
     assert values[CONF_AUTO_SURPLUS_START] == 5000
     assert values[CONF_AUTO_SURPLUS_HOLD] == 90, "unchanged section value survives"
     assert values[CONF_AUTO_SURPLUS_ENTITY] == "sensor.export"
@@ -281,13 +283,15 @@ def test_the_form_keeps_stored_values_when_a_section_is_missing():
 def test_the_form_shows_booleans_and_stores_enums():
     values = _auto_input(
         {
-            "auto": {CONF_AUTO_CHARGE_ENABLED: True, CONF_AUTO_SURPLUS_ENTITY: "sensor.x"},
-            "auto_behavior": {"auto_solar_only": True, "auto_release_without_vehicle": True},
+            "auto": {
+                CONF_AUTO_CHARGE_ENABLED: True, CONF_AUTO_SURPLUS_ENTITY: "sensor.x",
+                "auto_solar_only": True, "auto_release_without_vehicle": True,
+            },
         }
     )
     assert values[CONF_AUTO_TARGET] == "pv"
     assert values[CONF_AUTO_NO_VEHICLE] == "allow_release"
-    back = _auto_input({"auto_behavior": {"auto_solar_only": False}}, SimpleNamespace(options=values))
+    back = _auto_input({"auto": {"auto_solar_only": False}}, SimpleNamespace(options=values))
     assert back[CONF_AUTO_TARGET] == "hybrid"
 
 

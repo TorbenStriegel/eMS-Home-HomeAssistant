@@ -147,6 +147,6 @@ def test_legacy_vehicle_option_is_migrated_without_losing_the_sensor(legacy):
     assert saved["vehicle_entity"] == legacy
     # A null compatibility key is harmless and must not be deleted blindly.
     assert saved["notify_vehicle_entity"] is None
-    cleared = _save_options(saved, {"vehicle_entity": None, "notify": {}})
+    cleared = _save_options(saved, {"vehicle": {"vehicle_entity": None}, "notify": {}})
     assert cleared["vehicle_entity"] is None
     assert _save_options(cleared, {})["vehicle_entity"] is None

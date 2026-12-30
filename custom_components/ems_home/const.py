@@ -41,7 +41,7 @@ CONF_LOCK_AFTER_CHARGE = "lock_after_charge"
 #: to one of the charge modes.
 CONF_UNLOCK_AFTER_UNPLUG = "unlock_after_unplug"
 UNLOCK_STAY_LOCKED = "stay_locked"
-UNLOCK_MODES = ("hybrid", "pv", "grid")
+UNLOCK_MODES = ("grid", "hybrid", "pv")
 DEFAULT_NOTIFY_ON_START = False
 DEFAULT_NOTIFY_ON_FINISH = True
 DEFAULT_LOCK_AFTER_CHARGE = False
