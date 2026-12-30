@@ -60,157 +60,160 @@
   "options": {
     "step": {
       "init": {
-        "title": "eMS Home options",
-        "description": "The live streams (WebSocket) are what make this integration real-time. Only disable them for troubleshooting.",
-        "data": {
-          "scan_interval": "Poll interval (seconds)",
-          "timeout": "Request timeout (seconds)",
-          "live_update_interval": "Live update interval (seconds)",
-          "enable_smart_meter_stream": "Smart meter live stream",
-          "enable_evse_stream": "Wallbox live stream",
-          "wallbox": "Wallbox",
-          "grid_price": "Grid price (€/kWh) – empty = no cost calculation",
-          "pv_price": "Value of your own PV energy (€/kWh)",
-          "pv_power_entity": "PV production (sensor, optional)",
-          "battery_power_entity": "Battery discharge (sensor, optional)",
-          "pv_only_savings": "Count only direct solar power as savings",
-          "debug_logging": "Verbose logging (debug)",
-          "vehicle_entity": "Vehicle sensor (optional)"
-        },
+        "title": "eMS Home settings",
+        "description": "Check your electricity prices first. Then open only the sections you want to change.",
         "sections": {
-          "tuning": {
-            "name": "Charging detection (optional)",
+          "prices": {
+            "name": "Electricity prices and costs",
             "data": {
-              "min_cycle_power": "power at which it counts as charging (kW)",
-              "min_cycle_seconds": "… and for at least this long (seconds)",
-              "noise_floor": "nothing below this is counted (kW)",
-              "idle_end_seconds": "Detect the end of a charge (seconds)"
+              "grid_price": "Grid price (€/kWh)",
+              "pv_price": "Value of your own solar power (€/kWh)"
             },
             "data_description": {
-              "min_cycle_power": "While plugged in, the wallbox reports brief 0,1–0,3 kW samples. A new charge only starts at this power.",
-              "min_cycle_seconds": "It has to stay above that for this long, so a short impulse is not a charge.",
-              "noise_floor": "Below this everything is standby noise and counts neither as energy nor as cost.",
-              "idle_end_seconds": "How long no power may flow before the charge counts as finished – also when the car stays plugged in (full battery). Default: 300 s."
+              "grid_price": "Enter the price per kWh, e.g. 0.35 for 35 cents. Leave blank or enter 0 to turn off cost calculation. Saved charges keep their original prices.",
+              "pv_price": "Use 0 for free solar power, or enter the feed-in tariff you would otherwise earn."
+            }
+          },
+          "solar": {
+            "name": "Solar power and home battery (optional)",
+            "data": {
+              "pv_power_entity": "PV production",
+              "battery_power_entity": "Home battery discharge",
+              "pv_only_savings": "Count only direct solar power as savings"
+            },
+            "data_description": {
+              "pv_power_entity": "Current output of your solar panels in W or kW. Choose total production, not export to the grid.",
+              "battery_power_entity": "Power in W or kW, positive when discharging. Negative readings during charging are ignored. Leave blank if you have no home battery.",
+              "pv_only_savings": "Off: battery discharge counts as your own energy too. On: only current solar production counts. All other energy, including battery discharge, is priced at the grid rate. Requires the PV production sensor."
+            }
+          },
+          "vehicle": {
+            "name": "Vehicle identification (optional)",
+            "data": {
+              "vehicle_entity": "Vehicle name sensor"
+            },
+            "data_description": {
+              "vehicle_entity": "Choose a sensor whose state names the car being charged. The card, history and notifications use this name. If the name changes, the session goes to the car that took the most energy."
+            }
+          },
+          "tuning": {
+            "name": "Charging detection (optional settings)",
+            "data": {
+              "min_cycle_power": "Minimum power to start a session (kW)",
+              "min_cycle_seconds": "Minimum time at starting power (seconds)",
+              "idle_end_seconds": "Idle time before a session ends (seconds)",
+              "noise_floor": "Standby threshold (kW)"
+            },
+            "data_description": {
+              "min_cycle_power": "A new session can start when charging power reaches this level. Default: 1 kW.",
+              "min_cycle_seconds": "Power must stay at or above the minimum for this long. Short spikes do not count. Default: 60 seconds.",
+              "idle_end_seconds": "With the car still plugged in, the session ends after this long without power above the standby threshold. Default: 300 seconds (5 minutes). Checked at each poll.",
+              "noise_floor": "Power at or below this level does not count towards energy or charging time. Default: 0.35 kW."
+            }
+          },
+          "after_charge": {
+            "name": "After charging (optional)",
+            "data": {
+              "lock_after_charge": "Automatically lock the wallbox after charging",
+              "unlock_after_unplug": "Charge mode after unplugging"
+            },
+            "data_description": {
+              "lock_after_charge": "Prevents the connected car from resuming a charge. By default, the first poll after 5 minutes without charging power confirms the end. This blocks charging, not removal of the cable.",
+              "unlock_after_unplug": "With automatic locking on, the wallbox switches to this mode about 10 seconds after unplugging. Manual locks stay in place. If you unplug while charging, it skips the lock and switches when the session ends (about 1 minute by default). Switching modes requires the wallbox live stream."
+            }
+          },
+          "auto": {
+            "name": "Automatic charge release for surplus solar (optional)",
+            "data": {
+              "auto_charge_enabled": "Set up automatic charge release",
+              "auto_surplus_entity": "Grid export power",
+              "auto_soc_entity": "Home battery level (optional)",
+              "auto_guard_entity": "External control takes priority (optional)",
+              "auto_soc_full_pct": "Path 1: home battery at least (%)",
+              "auto_surplus_start_w": "Path 2: export at least (W)",
+              "auto_surplus_hold_s": "Path 2: continuous export (seconds)",
+              "auto_soc_min_pct": "Path 2: home battery above (%)",
+              "auto_solar_only": "Use solar power only after release",
+              "auto_release_without_vehicle": "Allow release without a car connected"
+            },
+            "data_description": {
+              "auto_charge_enabled": "Adds a switch and two sensors. Turning on Automatic on the card then locks the wallbox, stops any charge in progress and waits for either path to release it once.",
+              "auto_surplus_entity": "Required for both paths. Select a sensor in W or kW that reports positive values when exporting. Enable this integration’s Grid power export sensor on the device to see it suggested here.",
+              "auto_soc_entity": "The home battery percentage, not the car battery. Without this sensor only path 2 applies, with no minimum battery level.",
+              "auto_guard_entity": "Select another controller, such as an automation. If it is on, unknown or unavailable, automatic release will not change the mode.",
+              "auto_soc_full_pct": "Requires a home battery sensor. At this level or higher, no minimum export is needed. The export sensor must still have a valid reading.",
+              "auto_surplus_start_w": "Use watts even if the sensor reports kW. Export at exactly this level qualifies.",
+              "auto_surplus_hold_s": "Export must stay at or above the threshold for this long. A dip or missing reading restarts the timer. Set 0 for no delay.",
+              "auto_soc_min_pct": "Only with a home battery sensor. At or below this level, the wait starts again. Set it lower than path 1. It is not checked after release.",
+              "auto_solar_only": "Off: Hybrid, which can use grid power. On: PV mode. This is separate from the mode after unplugging.",
+              "auto_release_without_vehicle": "Off: wait for a car. On: the one-time release can be used up before the car arrives."
+            }
+          },
+          "notify": {
+            "name": "Notifications (optional)",
+            "data": {
+              "notify_enabled": "Send notifications",
+              "notify_service": "Notification service",
+              "notify_on_start": "Notify when charging starts",
+              "notify_on_finish": "Notify when charging ends",
+              "notify_channel": "Category or channel (Android)",
+              "notify_importance": "Importance (Android)",
+              "notify_icon": "Icon",
+              "notify_tag": "Group (tag)",
+              "notify_test": "Send a test notification on save"
+            },
+            "data_description": {
+              "notify_enabled": "Leave off if your own automation already sends charging notifications, to avoid duplicate messages.",
+              "notify_service": "Choose a destination, such as the Home Assistant app on your phone.",
+              "notify_on_start": "A short message with the charge mode and price.",
+              "notify_on_finish": "Shows charging time, energy, cost and the grid and solar shares.",
+              "notify_channel": "Name the channel, e.g. “Car”, to mute it separately on your phone. Leave blank for the default channel.",
+              "notify_importance": "Controls how prominently Android displays a notification. Your phone’s channel settings take precedence.",
+              "notify_icon": "Notification icon, e.g. mdi:ev-station.",
+              "notify_tag": "Messages with the same tag replace each other instead of stacking.",
+              "notify_test": "Uses the last session’s values. Automations listening for the end of a charge may also respond to the test event."
             }
           },
           "history": {
             "name": "Charging history",
             "data": {
               "history_enabled": "Enable charging history",
-              "history_retention_months": "Keep individual charging sessions (months)"
+              "history_retention_months": "Keep individual sessions (months)"
             },
             "data_description": {
-              "history_enabled": "Default: on. Stores completed charges locally, including optional vehicle names. Off disables recording; missed charges are not backfilled later.",
-              "history_retention_months": "Integer from 0 to 600, default: 60 months. 0 = unlimited. Older sessions are rolled into monthly archives; totals remain, but individual details are permanently lost."
+              "history_enabled": "Saves completed charges and vehicle names locally. Sessions missed while recording is off are not added later.",
+              "history_retention_months": "0 means unlimited. Default: 60 months. Older charges are combined into monthly totals. Individual entries cannot be recovered afterwards."
             }
           },
-          "notify": {
-            "name": "Notifications (optional)",
+          "connection": {
+            "name": "Connection and diagnostics (advanced)",
             "data": {
-              "notify_enabled": "Send a notification",
-              "notify_service": "Notify service",
-              "notify_test": "Send a test notification now",
-              "notify_on_start": "… when a charge starts",
-              "notify_on_finish": "… when a charge ends",
-              "notify_channel": "Category / channel (Android)",
-              "notify_importance": "Importance (Android)",
-              "notify_icon": "Icon",
-              "notify_tag": "Group (tag)"
+              "scan_interval": "Poll interval (seconds)",
+              "timeout": "Request timeout (seconds)",
+              "live_update_interval": "Live update interval (seconds)",
+              "enable_smart_meter_stream": "Smart meter live stream",
+              "enable_evse_stream": "Wallbox live stream",
+              "wallbox": "Wallbox",
+              "debug_logging": "Verbose logging (debug)"
             },
             "data_description": {
-              "notify_enabled": "Default: off. You can also trigger your own automation on the events ems_home_charging_started / _finished – leave this off then, or you get two messages.",
-              "notify_service": "Everything your instance offers – e.g. notify.mobile_app_pixel.",
-              "notify_test": "Sends a sample message with the last session's values to the service above as soon as you save. Nothing is written to the device.",
-              "notify_on_start": "Short message with mode and price.",
-              "notify_on_finish": "Cost, charged energy, duration and grid/PV share.",
-              "notify_channel": "Notification channel name, e.g. “Car” or “Solar”. Empty = the phone's default channel. The channel can then be muted on its own in the companion app.",
-              "notify_importance": "min = silent, low = quiet, default = normal, high = sound and heads-up, max = full-screen.",
-              "notify_icon": "Icon shown in the notification, e.g. mdi:ev-station.",
-              "notify_tag": "Messages with the same tag replace each other instead of stacking."
-            }
-          },
-          "after_charge": {
-            "name": "After charging (optional)",
-            "data": {
-              "lock_after_charge": "Lock the wallbox when a charge ends",
-              "unlock_after_unplug": "Unlock it again when the car is unplugged"
-            },
-            "data_description": {
-              "lock_after_charge": "Switches the wallbox to “Locked” as soon as a charge ends. Useful when nobody should simply keep charging afterwards. Default: off.",
-              "unlock_after_unplug": "As soon as the cable is out of the car, the wallbox switches to this mode and is ready for the next charge. Only works together with the switch above: if you locked the wallbox yourself, it stays locked. If you unplug while the car is still charging, the wallbox is not locked and switches straight to this mode. Needs the wallbox live stream."
-            }
-          },
-          "auto": {
-            "name": "Automatic charge release (optional)",
-            "data": {
-              "auto_charge_enabled": "Set up the automatic release",
-              "auto_surplus_entity": "Grid export power (sensor)",
-              "auto_soc_entity": "House battery level (sensor, optional)",
-              "auto_guard_entity": "External control takes priority (entity)"
-            },
-            "data_description": {
-              "auto_charge_enabled": "Adds a switch, a state sensor and a problem sensor. It enables the feature, a release only starts once you switch the automatic on. Off by default.",
-              "auto_surplus_entity": "What flows into the grid, positive while exporting, in W or kW. This integration's own sensor *Grid power export* fits; it ships disabled, so enable it first under the device's entities and it is suggested here. Not the PV production, and not a grid sensor that reports export as a negative value.",
-              "auto_soc_entity": "State of charge of the house battery in %, not the car. Leave it empty without a house battery: then only path 2 counts, without its battery condition.",
-              "auto_guard_entity": "While this entity is on, unknown, unavailable or missing, the automatic writes nothing. Switch an old automation off before you change over."
-            }
-          },
-          "auto_full": {
-            "name": "Path 1: house battery charged – only with a battery sensor (optional settings)",
-            "data": {
-              "auto_soc_full_pct": "Release when the house battery is at least (%)"
-            },
-            "data_description": {
-              "auto_soc_full_pct": "Releases at once, without waiting for export; the export sensor must still report a value. Counts from exactly this value; 100 waits for a completely full battery. Without a battery sensor this path is off."
-            }
-          },
-          "auto_export": {
-            "name": "Path 2: enough export (optional settings)",
-            "data": {
-              "auto_surplus_start_w": "Export at least (W)",
-              "auto_surplus_hold_s": "… without interruption for (s)",
-              "auto_soc_min_pct": "… while the house battery is above (%)"
-            },
-            "data_description": {
-              "auto_surplus_start_w": "Always in watts, also when the sensor reports kW. Counts from exactly this value.",
-              "auto_surplus_hold_s": "A dip below the threshold, a missing value or a car unplugged for more than a minute restarts the wait. 0 releases on the first reading.",
-              "auto_soc_min_pct": "Path 2 only counts while the battery is above this value; at or below it the wait restarts. It never limits path 1, which is always higher. Not checked after the release. No effect without a battery sensor."
-            }
-          },
-          "auto_behavior": {
-            "name": "Release behaviour (optional settings)",
-            "data": {
-              "auto_solar_only": "After the release, charge with solar power only (PV)",
-              "auto_release_without_vehicle": "Release even without a plugged-in car"
-            },
-            "data_description": {
-              "auto_solar_only": "Off: hybrid, faster, with a grid share (the PV quota sets the minimum solar share). On: the wallbox's PV mode, solar power only.",
-              "auto_release_without_vehicle": "Off: the order waits for the car. On: the plug is not checked; the release can be consumed before the car arrives."
+              "scan_interval": "How often the integration polls the device and checks for the end of charging. Default: 20 seconds. The live streams run independently.",
+              "timeout": "How long to wait for a reply from eMS Home. Default: 10 seconds.",
+              "live_update_interval": "Shorter intervals refresh the card faster but increase database size. Default: 5 seconds. Plug, unplug and status changes are reported immediately.",
+              "enable_smart_meter_stream": "Provides live meter readings. Only turn off for troubleshooting, as the meter sensors will be unavailable.",
+              "enable_evse_stream": "Provides the plug status. Leave this on to allow automatic unlocking after unplugging.",
+              "wallbox": "If several wallboxes are connected, the sensors and charging detection follow this choice. Automatic selects the first to report a serial number.",
+              "debug_logging": "Logs incoming data and reports the status of both streams on every third poll that succeeds. Extra counters increase database size. Turn off again after troubleshooting."
             }
           }
-        },
-        "data_description": {
-          "scan_interval": "Seconds between HTTP polls (3–600 s, default: 20 s). Live streams update independently.",
-          "timeout": "Time limit per HTTP request (3–60 s, default: 10 s).",
-          "live_update_interval": "How often the live values (grid power, meter reading, wallbox) are passed to Home Assistant (1–60 s, default: 5 s). Every change is stored in the database: shorter intervals make the card react faster but let the database grow faster. Plug-in, unplug and status changes are always sent at once.",
-          "enable_smart_meter_stream": "Receive live smart-meter readings. Disabling this makes stream-dependent meter sensors unavailable.",
-          "enable_evse_stream": "Receive live wallbox readings. Disabling this makes stream-dependent wallbox sensors unavailable.",
-          "wallbox": "Only shown when several wallboxes are connected to this eMS Home. The wallbox entities and the charge detection follow this box. Automatic: the first box that reports a serial number.",
-          "pv_power_entity": "What your solar array produces right now, in W or kW – e.g. sensor.solar_power_total_w. Improves the grid/PV split.",
-          "battery_power_entity": "What the battery delivers right now, in W or kW – e.g. sensor.battery_discharge_power_w. Positive while discharging; negative values (charging) are ignored. Counts like solar energy, unless the switch below is on.",
-          "pv_only_savings": "Off: energy from the house battery counts like solar energy. On: only what the PV sensor reports at that moment is solar energy; everything else, including the house battery, counts as grid energy at the grid price. Needs the PV sensor. Applies from now on, stored charges stay as they are.",
-          "grid_price": "Prefilled with 0,35 €/kWh. Clear the field to switch the cost calculation off.",
-          "pv_price": "0 = your own solar energy counts as free",
-          "debug_logging": "Writes the state of both streams on every third poll that succeeds (about once a minute at the default 20 s interval) and every detail it receives to the log. Useful when the connection drops, but costs CPU and fills the log. Default: off. It also stores the stream counters on the two live stream sensors and the wallbox's own session time on the charging energy sensor. These change every few seconds and grow the database, so switch it off again after troubleshooting.",
-          "vehicle_entity": "Sensor whose state is the car's name – e.g. sensor.current_charging_vehicle. Shown on the card and in notifications. A finished charge counts for the car that drew most of its energy, so a sensor that is wrong for a few seconds at plug-in or unplug does no harm."
         }
       }
     },
     "error": {
-      "auto_needs_source": "Choose a grid export sensor, otherwise the automatic has nothing to watch.",
-      "auto_bad_thresholds": "The battery level of path 2 must be lower than the level of path 1.",
-      "pv_only_needs_pv": "Choose the PV production sensor: without it the integration cannot tell solar energy from the house battery.",
-      "unlock_needs_evse": "Unlocking needs the wallbox live stream: only the stream reports that the car was unplugged."
+      "auto_needs_source": "Choose a grid export power sensor to set up automatic charge release.",
+      "auto_bad_thresholds": "Set the minimum battery level for path 2 below the level for path 1.",
+      "pv_only_needs_pv": "Choose a PV production sensor or turn off “Count only direct solar power as savings”.",
+      "unlock_needs_evse": "Enable the wallbox live stream or choose “Stay locked” under “After charging”."
     }
   },
   "entity": {
@@ -440,10 +443,10 @@
   "selector": {
     "unlock_after_unplug": {
       "options": {
-        "stay_locked": "No, stay locked",
-        "hybrid": "Yes, in Hybrid mode",
-        "pv": "Yes, in PV mode",
-        "grid": "Yes, in Grid mode"
+        "stay_locked": "Stay locked",
+        "grid": "Grid",
+        "hybrid": "Hybrid",
+        "pv": "PV"
       }
     },
     "wallbox": {

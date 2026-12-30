@@ -295,7 +295,7 @@ class EMSHomeConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EMSHomeOptionsFlow(OptionsFlow):
-    """Poll interval, timeouts and the live stream switches."""
+    """Group related settings in the form, but keep the stored options flat."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -304,85 +304,53 @@ class EMSHomeOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            tuning = user_input.get("tuning") or {}
-            history = user_input.get("history") or {}
+            # Omitted groups keep their saved values. Within a submitted group,
+            # an empty optional picker or tariff may be absent from the payload.
+            connection = user_input.get("connection") or _diagnostics_schema(entry)({})
+            solar = user_input.get("solar", entry.options)
             notify = _notify_input(user_input, entry)
             after_charge = _after_charge_input(user_input, entry)
             auto = _auto_input(user_input, entry)
             if auto[CONF_AUTO_CHARGE_ENABLED] and not auto[CONF_AUTO_SURPLUS_ENTITY]:
-                errors["base"] = "auto_needs_source"
+                errors["auto"] = "auto_needs_source"
             elif int(auto[CONF_AUTO_SOC_MIN]) >= int(auto[CONF_AUTO_SOC_FULL]):
-                errors["base"] = "auto_bad_thresholds"
-            pv_only = bool(
-                user_input.get(
-                    CONF_PV_ONLY_SAVINGS,
-                    entry.options.get(CONF_PV_ONLY_SAVINGS, DEFAULT_PV_ONLY_SAVINGS),
-                )
-            )
-            if pv_only and not user_input.get(CONF_PV_POWER_ENTITY):
-                # Without the sensor every charge would silently count as grid energy.
-                errors[CONF_PV_POWER_ENTITY] = "pv_only_needs_pv"
+                errors["auto"] = "auto_bad_thresholds"
+            pv_only = bool(solar.get(CONF_PV_ONLY_SAVINGS, DEFAULT_PV_ONLY_SAVINGS))
+            if pv_only and not solar.get(CONF_PV_POWER_ENTITY):
+                errors["solar"] = "pv_only_needs_pv"
             if (
                 after_charge[CONF_LOCK_AFTER_CHARGE]
                 and after_charge[CONF_UNLOCK_AFTER_UNPLUG] != UNLOCK_STAY_LOCKED
-                and not user_input.get(CONF_ENABLE_EVSE, True)
+                and not connection[CONF_ENABLE_EVSE]
             ):
-                # Only the stream says that the car left: the lock would stay forever.
-                errors[CONF_ENABLE_EVSE] = "unlock_needs_evse"
+                errors["connection"] = "unlock_needs_evse"
+            if errors:
+                # HA displays errors on top-level items, not their nested fields.
+                return self.async_show_form(
+                    step_id="init",
+                    data_schema=options_schema(entry, self.hass, expand=set(errors)),
+                    errors=errors,
+                )
+
             send_test = bool(notify.pop(CONF_NOTIFY_TEST, False))
             data = {
-                CONF_MIN_CYCLE_POWER: tuning.get(
-                    CONF_MIN_CYCLE_POWER, DEFAULT_MIN_CYCLE_POWER
-                ),
-                CONF_MIN_CYCLE_SECONDS: tuning.get(
-                    CONF_MIN_CYCLE_SECONDS, DEFAULT_MIN_CYCLE_SECONDS
-                ),
-                CONF_IDLE_END_SECONDS: tuning.get(
-                    CONF_IDLE_END_SECONDS, DEFAULT_IDLE_END_SECONDS
-                ),
-                CONF_NOISE_FLOOR: tuning.get(CONF_NOISE_FLOOR, DEFAULT_NOISE_FLOOR),
-                CONF_SCAN_INTERVAL: user_input[CONF_SCAN_INTERVAL],
-                CONF_TIMEOUT: user_input[CONF_TIMEOUT],
-                CONF_LIVE_UPDATE_INTERVAL: user_input.get(
-                    CONF_LIVE_UPDATE_INTERVAL,
-                    entry.options.get(
-                        CONF_LIVE_UPDATE_INTERVAL, DEFAULT_LIVE_UPDATE_INTERVAL
-                    ),
-                ),
-                # Hidden with a single wallbox: keep what was stored.
-                CONF_WALLBOX: user_input.get(CONF_WALLBOX)
-                or entry.options.get(CONF_WALLBOX)
-                or WALLBOX_AUTO,
-                CONF_ENABLE_SMART_METER: user_input.get(CONF_ENABLE_SMART_METER, True),
-                CONF_ENABLE_EVSE: user_input.get(CONF_ENABLE_EVSE, True),
-                CONF_DEBUG_LOGGING: user_input.get(
-                    CONF_DEBUG_LOGGING, DEFAULT_DEBUG_LOGGING
-                ),
-                **notify,
-                **after_charge,
-                **auto,
-                # Missing sections must not reset previously stored options.
-                CONF_HISTORY_ENABLED: history.get(
-                    CONF_HISTORY_ENABLED,
-                    entry.options.get(CONF_HISTORY_ENABLED, DEFAULT_HISTORY_ENABLED),
-                ),
-                CONF_HISTORY_RETENTION_MONTHS: history.get(
-                    CONF_HISTORY_RETENTION_MONTHS,
-                    entry.options.get(
-                        CONF_HISTORY_RETENTION_MONTHS, DEFAULT_HISTORY_RETENTION_MONTHS
-                    ),
-                ),
-                CONF_PV_POWER_ENTITY: user_input.get(CONF_PV_POWER_ENTITY) or None,
-                CONF_BATTERY_POWER_ENTITY: user_input.get(CONF_BATTERY_POWER_ENTITY)
-                or None,
+                **_price_input(user_input, entry),
+                CONF_PV_POWER_ENTITY: solar.get(CONF_PV_POWER_ENTITY) or None,
+                CONF_BATTERY_POWER_ENTITY: solar.get(CONF_BATTERY_POWER_ENTITY) or None,
                 CONF_PV_ONLY_SAVINGS: pv_only,
                 CONF_VEHICLE_ENTITY: _vehicle_input(user_input, entry),
-                # The form always shows a value, so a missing key means the
-                # field was cleared: costs are switched off.
-                CONF_GRID_PRICE: _as_price(user_input.get(CONF_GRID_PRICE), 0.0),
-                CONF_PV_PRICE: _as_price(
-                    user_input.get(CONF_PV_PRICE), DEFAULT_PV_PRICE
-                ),
+                # Retire the legacy fallback even when only the car was cleared.
+                CONF_NOTIFY_VEHICLE: None,
+                **(user_input.get("tuning") or _tuning_schema(entry)({})),
+                **after_charge,
+                **auto,
+                **notify,
+                **(user_input.get("history") or _history_schema(entry)({})),
+                **connection,
+                # The picker is normally hidden for a single wallbox.
+                CONF_WALLBOX: connection.get(CONF_WALLBOX)
+                or entry.options.get(CONF_WALLBOX)
+                or WALLBOX_AUTO,
             }
 
             if send_test:
@@ -394,14 +362,10 @@ class EMSHomeOptionsFlow(OptionsFlow):
                         self.hass,
                         entry.entry_id,
                         notify.get(CONF_NOTIFY_SERVICE),
-                        user_input.get(CONF_VEHICLE_ENTITY),
+                        data[CONF_VEHICLE_ENTITY],
                     )
                 )
 
-            if errors:
-                return self.async_show_form(
-                    step_id="init", data_schema=options_schema(entry, getattr(self, "hass", None)), errors=errors
-                )
             return self.async_create_entry(data=data)
 
         schema = options_schema(entry, getattr(self, "hass", None))
@@ -431,13 +395,25 @@ def _async_send_sample(
     return _run()
 
 
+def _price_input(user_input: dict, entry: ConfigEntry) -> dict:
+    """An empty grid price disables costs; an omitted group changes neither price."""
+    if "prices" not in user_input:
+        return {
+            CONF_GRID_PRICE: _as_price(entry.options.get(CONF_GRID_PRICE), DEFAULT_GRID_PRICE),
+            CONF_PV_PRICE: _as_price(entry.options.get(CONF_PV_PRICE), DEFAULT_PV_PRICE),
+        }
+    prices = user_input["prices"]
+    return {
+        CONF_GRID_PRICE: _as_price(prices.get(CONF_GRID_PRICE), 0.0),
+        CONF_PV_PRICE: _as_price(prices.get(CONF_PV_PRICE), DEFAULT_PV_PRICE),
+    }
+
+
 def _vehicle_input(user_input: dict, entry: ConfigEntry) -> str | None:
-    """The car sensor – the old key is a migration aid, not a fallback forever."""
-    if CONF_VEHICLE_ENTITY in user_input:
-        return user_input.get(CONF_VEHICLE_ENTITY) or None
-    if CONF_VEHICLE_ENTITY not in entry.options:
-        return entry.options.get(CONF_NOTIFY_VEHICLE) or None
-    return entry.options.get(CONF_VEHICLE_ENTITY) or None
+    """An empty picker clears the car, including a migrated notification sensor."""
+    if "vehicle" in user_input:
+        return user_input["vehicle"].get(CONF_VEHICLE_ENTITY) or None
+    return entry.options.get(CONF_VEHICLE_ENTITY, entry.options.get(CONF_NOTIFY_VEHICLE)) or None
 
 
 def _notify_input(user_input: dict, entry: ConfigEntry | None = None) -> dict:
@@ -453,7 +429,10 @@ def _notify_input(user_input: dict, entry: ConfigEntry | None = None) -> dict:
                 CONF_NOTIFY_SERVICE,
                 CONF_NOTIFY_ON_START,
                 CONF_NOTIFY_ON_FINISH,
-                CONF_NOTIFY_VEHICLE,
+                CONF_NOTIFY_CHANNEL,
+                CONF_NOTIFY_IMPORTANCE,
+                CONF_NOTIFY_ICON,
+                CONF_NOTIFY_TAG,
             )
             if key in opts
         }
@@ -473,7 +452,6 @@ def _notify_input(user_input: dict, entry: ConfigEntry | None = None) -> dict:
         CONF_NOTIFY_ON_FINISH: bool(
             section.get(CONF_NOTIFY_ON_FINISH, DEFAULT_NOTIFY_ON_FINISH)
         ),
-        CONF_NOTIFY_VEHICLE: section.get(CONF_NOTIFY_VEHICLE) or None,
     }
 
 
@@ -499,25 +477,6 @@ def _after_charge_input(user_input: dict, entry: ConfigEntry) -> dict:
     }
 
 
-AUTO_FORM_KEYS = (
-    CONF_AUTO_CHARGE_ENABLED,
-    CONF_AUTO_SURPLUS_ENTITY,
-    CONF_AUTO_SOC_ENTITY,
-    CONF_AUTO_GUARD_ENTITY,
-)
-#: The form is grouped by release path: path 1 is the full house battery, path 2
-#: the export, and the minimum battery level belongs to path 2 (the full level is
-#: always above it, so it never limits path 1). The option keys are unchanged.
-AUTO_SECTION_KEYS = {
-    "auto": AUTO_FORM_KEYS,
-    "auto_full": (CONF_AUTO_SOC_FULL,),
-    "auto_export": (
-        CONF_AUTO_SURPLUS_START,
-        CONF_AUTO_SURPLUS_HOLD,
-        CONF_AUTO_SOC_MIN,
-    ),
-    "auto_behavior": (),
-}
 #: Booleans the form shows instead of the internal enum values.
 AUTO_SOLAR_ONLY = "auto_solar_only"
 AUTO_WITHOUT_VEHICLE = "auto_release_without_vehicle"
@@ -537,36 +496,22 @@ AUTO_DEFAULTS = {
 
 
 def _auto_input(user_input: dict, entry: ConfigEntry | None = None) -> dict:
-    """Read the three optional sections; a missing section keeps what is stored.
-
-    The form shows booleans for the two policies, the options store the enum
-    values the controller understands.
-    """
+    """Translate the two form checkboxes back to the controller's enum values."""
     stored = entry.options if entry is not None else {}
-    values = {key: stored.get(key, AUTO_DEFAULTS[key]) for key in AUTO_DEFAULTS}
-    for section_key, keys in AUTO_SECTION_KEYS.items():
-        if section_key not in user_input:
-            continue
-        section = user_input.get(section_key) or {}
-        for key in keys:
-            if key in section:
-                values[key] = section[key]
+    group = user_input.get("auto", {})
+    values = {
+        key: group.get(key, stored.get(key, default))
+        for key, default in AUTO_DEFAULTS.items()
+    }
     if "auto" in user_input:
-        # A submitted section is authoritative: a cleared field stays cleared.
-        base = user_input.get("auto") or {}
-        values[CONF_AUTO_CHARGE_ENABLED] = bool(
-            base.get(CONF_AUTO_CHARGE_ENABLED, values[CONF_AUTO_CHARGE_ENABLED])
-        )
-        values[CONF_AUTO_SURPLUS_ENTITY] = base.get(CONF_AUTO_SURPLUS_ENTITY) or None
-        values[CONF_AUTO_SOC_ENTITY] = base.get(CONF_AUTO_SOC_ENTITY) or None
-        values[CONF_AUTO_GUARD_ENTITY] = base.get(CONF_AUTO_GUARD_ENTITY) or None
-
-    behavior = user_input.get("auto_behavior") or {}
-    if AUTO_SOLAR_ONLY in behavior:
-        values[CONF_AUTO_TARGET] = "pv" if behavior[AUTO_SOLAR_ONLY] else "hybrid"
-    if AUTO_WITHOUT_VEHICLE in behavior:
+        # A submitted group is authoritative for clearable entity pickers.
+        for key in (CONF_AUTO_SURPLUS_ENTITY, CONF_AUTO_SOC_ENTITY, CONF_AUTO_GUARD_ENTITY):
+            values[key] = group.get(key) or None
+    if AUTO_SOLAR_ONLY in group:
+        values[CONF_AUTO_TARGET] = "pv" if group[AUTO_SOLAR_ONLY] else "hybrid"
+    if AUTO_WITHOUT_VEHICLE in group:
         values[CONF_AUTO_NO_VEHICLE] = (
-            "allow_release" if behavior[AUTO_WITHOUT_VEHICLE] else "wait"
+            "allow_release" if group[AUTO_WITHOUT_VEHICLE] else "wait"
         )
     return values
 
@@ -618,6 +563,16 @@ def notify_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
                     )
                 ),
             ),
+            vol.Optional(
+                CONF_NOTIFY_ON_START,
+                default=bool(opts.get(CONF_NOTIFY_ON_START, DEFAULT_NOTIFY_ON_START)),
+            ): bool,
+            vol.Optional(
+                CONF_NOTIFY_ON_FINISH,
+                default=bool(
+                    opts.get(CONF_NOTIFY_ON_FINISH, DEFAULT_NOTIFY_ON_FINISH)
+                ),
+            ): bool,
             vol.Optional(
                 CONF_NOTIFY_CHANNEL,
                 description={
@@ -673,16 +628,6 @@ def notify_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
             vol.Optional(
                 CONF_NOTIFY_TEST,
                 default=False,
-            ): bool,
-            vol.Optional(
-                CONF_NOTIFY_ON_START,
-                default=bool(opts.get(CONF_NOTIFY_ON_START, DEFAULT_NOTIFY_ON_START)),
-            ): bool,
-            vol.Optional(
-                CONF_NOTIFY_ON_FINISH,
-                default=bool(
-                    opts.get(CONF_NOTIFY_ON_FINISH, DEFAULT_NOTIFY_ON_FINISH)
-                ),
             ): bool,
         }
     )
@@ -789,8 +734,220 @@ def _wallbox_field(entry: ConfigEntry, hass: Any = None) -> dict:
     }
 
 
-def options_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
-    """The options form – kept out of the flow so it can be unit-tested."""
+def _prices_schema(entry: ConfigEntry) -> vol.Schema:
+    """The two prices used for future sessions."""
+    return vol.Schema(
+        {
+            vol.Optional(
+                CONF_GRID_PRICE,
+                # A suggestion, not a default: an empty field must reach us as
+                # "no price" and switch the cost calculation off.
+                description={
+                    "suggested_value": entry.options.get(
+                        CONF_GRID_PRICE, DEFAULT_GRID_PRICE
+                    )
+                },
+            ): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=10))),
+            vol.Optional(
+                CONF_PV_PRICE,
+                description={
+                    "suggested_value": entry.options.get(
+                        CONF_PV_PRICE, DEFAULT_PV_PRICE
+                    )
+                },
+            ): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=10))),
+        }
+    )
+
+
+def _solar_schema(entry: ConfigEntry) -> vol.Schema:
+    """Power sensors and how discharge is priced."""
+    return vol.Schema(
+        {
+            vol.Optional(
+                CONF_PV_POWER_ENTITY,
+                description={
+                    "suggested_value": entry.options.get(CONF_PV_POWER_ENTITY) or None
+                },
+            ): vol.Any(
+                None, selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
+            ),
+            vol.Optional(
+                CONF_BATTERY_POWER_ENTITY,
+                description={
+                    "suggested_value": entry.options.get(CONF_BATTERY_POWER_ENTITY) or None
+                },
+            ): vol.Any(
+                None, selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
+            ),
+            vol.Optional(
+                CONF_PV_ONLY_SAVINGS,
+                default=bool(
+                    entry.options.get(CONF_PV_ONLY_SAVINGS, DEFAULT_PV_ONLY_SAVINGS)
+                ),
+            ): bool,
+        }
+    )
+
+
+def _vehicle_schema(entry: ConfigEntry) -> vol.Schema:
+    """One optional name sensor shared by the card, history and notifications."""
+    return vol.Schema(
+        {
+            vol.Optional(
+                CONF_VEHICLE_ENTITY,
+                description={"suggested_value": _vehicle_input({}, entry)},
+            ): vol.Any(
+                None, selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
+            ),
+        }
+    )
+
+
+def _tuning_schema(entry: ConfigEntry) -> vol.Schema:
+    """Start, stop and noise thresholds for recording a charge."""
+    return vol.Schema(
+        {
+            vol.Optional(
+                CONF_MIN_CYCLE_POWER,
+                default=entry.options.get(
+                    CONF_MIN_CYCLE_POWER, DEFAULT_MIN_CYCLE_POWER
+                ),
+            ): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=22)),
+            vol.Optional(
+                CONF_MIN_CYCLE_SECONDS,
+                default=entry.options.get(
+                    CONF_MIN_CYCLE_SECONDS, DEFAULT_MIN_CYCLE_SECONDS
+                ),
+            ): vol.All(vol.Coerce(int), vol.Range(min=10, max=3600)),
+            vol.Optional(
+                CONF_IDLE_END_SECONDS,
+                default=entry.options.get(
+                    CONF_IDLE_END_SECONDS, DEFAULT_IDLE_END_SECONDS
+                ),
+            ): vol.All(vol.Coerce(int), vol.Range(min=30, max=7200)),
+            vol.Optional(
+                CONF_NOISE_FLOOR,
+                default=entry.options.get(
+                    CONF_NOISE_FLOOR, DEFAULT_NOISE_FLOOR
+                ),
+            ): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=5.0)),
+        }
+    )
+
+
+def _auto_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
+    """Sources, the two alternative release paths and their shared behaviour."""
+    return vol.Schema(
+        {
+            vol.Optional(
+                CONF_AUTO_CHARGE_ENABLED,
+                default=bool(
+                    entry.options.get(
+                        CONF_AUTO_CHARGE_ENABLED, DEFAULT_AUTO_CHARGE_ENABLED
+                    )
+                ),
+            ): bool,
+            vol.Optional(
+                CONF_AUTO_SURPLUS_ENTITY,
+                description={
+                    "suggested_value": entry.options.get(CONF_AUTO_SURPLUS_ENTITY)
+                    or own_export_sensor(entry, hass)
+                },
+            ): vol.Any(
+                None,
+                selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="sensor")
+                ),
+            ),
+            vol.Optional(
+                CONF_AUTO_SOC_ENTITY,
+                description={
+                    "suggested_value": entry.options.get(CONF_AUTO_SOC_ENTITY)
+                },
+            ): vol.Any(
+                None,
+                selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="sensor")
+                ),
+            ),
+            vol.Optional(
+                CONF_AUTO_GUARD_ENTITY,
+                description={
+                    "suggested_value": entry.options.get(CONF_AUTO_GUARD_ENTITY)
+                },
+            ): vol.Any(
+                None,
+                selector.EntitySelector(
+                    selector.EntitySelectorConfig(
+                        domain=["automation", "input_boolean", "switch"]
+                    )
+                ),
+            ),
+            vol.Optional(
+                CONF_AUTO_SOC_FULL,
+                default=int(
+                    entry.options.get(CONF_AUTO_SOC_FULL, DEFAULT_AUTO_SOC_FULL_PCT)
+                ),
+            ): vol.All(vol.Coerce(int), vol.Range(min=20, max=100)),
+            vol.Optional(
+                CONF_AUTO_SURPLUS_START,
+                default=float(
+                    entry.options.get(
+                        CONF_AUTO_SURPLUS_START, DEFAULT_AUTO_SURPLUS_START_W
+                    )
+                ),
+            ): vol.All(vol.Coerce(float), vol.Range(min=200, max=30000)),
+            vol.Optional(
+                CONF_AUTO_SURPLUS_HOLD,
+                default=int(
+                    entry.options.get(
+                        CONF_AUTO_SURPLUS_HOLD, DEFAULT_AUTO_SURPLUS_HOLD_S
+                    )
+                ),
+            ): vol.All(vol.Coerce(int), vol.Range(min=0, max=3600)),
+            vol.Optional(
+                CONF_AUTO_SOC_MIN,
+                default=int(
+                    entry.options.get(CONF_AUTO_SOC_MIN, DEFAULT_AUTO_SOC_MIN_PCT)
+                ),
+            ): vol.All(vol.Coerce(int), vol.Range(min=0, max=95)),
+            vol.Optional(
+                AUTO_SOLAR_ONLY,
+                default=entry.options.get(CONF_AUTO_TARGET) == "pv",
+            ): bool,
+            vol.Optional(
+                AUTO_WITHOUT_VEHICLE,
+                default=entry.options.get(CONF_AUTO_NO_VEHICLE)
+                == "allow_release",
+            ): bool,
+        }
+    )
+
+
+def _history_schema(entry: ConfigEntry) -> vol.Schema:
+    """Local storage and retention."""
+    return vol.Schema(
+        {
+            vol.Optional(
+                CONF_HISTORY_ENABLED,
+                default=entry.options.get(
+                    CONF_HISTORY_ENABLED, DEFAULT_HISTORY_ENABLED
+                ),
+            ): bool,
+            vol.Optional(
+                CONF_HISTORY_RETENTION_MONTHS,
+                default=entry.options.get(
+                    CONF_HISTORY_RETENTION_MONTHS,
+                    DEFAULT_HISTORY_RETENTION_MONTHS,
+                ),
+            ): vol.All(int, vol.Range(min=0, max=600)),
+        }
+    )
+
+
+def _diagnostics_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
+    """Technical options, not the credentials from Reconfigure."""
     return vol.Schema(
         {
             vol.Optional(
@@ -831,221 +988,27 @@ def options_schema(entry: ConfigEntry, hass: Any = None) -> vol.Schema:
                     entry.data.get(CONF_DEBUG_LOGGING, DEFAULT_DEBUG_LOGGING),
                 ),
             ): bool,
-            vol.Optional(
-                CONF_PV_POWER_ENTITY,
-                description={
-                    "suggested_value": entry.options.get(CONF_PV_POWER_ENTITY) or None
-                },
-            ): vol.Any(
-                None, selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
-            ),
-            vol.Optional(
-                CONF_BATTERY_POWER_ENTITY,
-                description={
-                    "suggested_value": entry.options.get(CONF_BATTERY_POWER_ENTITY) or None
-                },
-            ): vol.Any(
-                None, selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
-            ),
-            vol.Optional(
-                CONF_PV_ONLY_SAVINGS,
-                default=bool(
-                    entry.options.get(CONF_PV_ONLY_SAVINGS, DEFAULT_PV_ONLY_SAVINGS)
-                ),
-            ): bool,
-            vol.Optional("tuning"): section(
-                vol.Schema(
-                    {
-                        vol.Optional(
-                            CONF_MIN_CYCLE_POWER,
-                            default=entry.options.get(
-                                CONF_MIN_CYCLE_POWER, DEFAULT_MIN_CYCLE_POWER
-                            ),
-                        ): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=22)),
-                        vol.Optional(
-                            CONF_MIN_CYCLE_SECONDS,
-                            default=entry.options.get(
-                                CONF_MIN_CYCLE_SECONDS, DEFAULT_MIN_CYCLE_SECONDS
-                            ),
-                        ): vol.All(vol.Coerce(int), vol.Range(min=10, max=3600)),
-                        vol.Optional(
-                            CONF_IDLE_END_SECONDS,
-                            default=entry.options.get(
-                                CONF_IDLE_END_SECONDS, DEFAULT_IDLE_END_SECONDS
-                            ),
-                        ): vol.All(vol.Coerce(int), vol.Range(min=30, max=7200)),
-                        vol.Optional(
-                            CONF_NOISE_FLOOR,
-                            default=entry.options.get(
-                                CONF_NOISE_FLOOR, DEFAULT_NOISE_FLOOR
-                            ),
-                        ): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=5.0)),
-                    }
-                ),
-                {"collapsed": True},
-            ),
-            vol.Optional(
-                CONF_VEHICLE_ENTITY,
-                description={
-                    "suggested_value": entry.options.get(CONF_VEHICLE_ENTITY)
-                    or entry.options.get(CONF_NOTIFY_VEHICLE)
-                },
-            ): vol.Any(
-                None, selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
-            ),
-            vol.Optional("notify"): section(
-                notify_schema(entry, hass), {"collapsed": True}
-            ),
-            vol.Optional("after_charge"): section(
-                after_charge_schema(entry), {"collapsed": True}
-            ),
-            vol.Optional("auto"): section(
-                vol.Schema(
-                    {
-                        vol.Optional(
-                            CONF_AUTO_CHARGE_ENABLED,
-                            default=bool(
-                                entry.options.get(
-                                    CONF_AUTO_CHARGE_ENABLED, DEFAULT_AUTO_CHARGE_ENABLED
-                                )
-                            ),
-                        ): bool,
-                        vol.Optional(
-                            CONF_AUTO_SURPLUS_ENTITY,
-                            description={
-                                "suggested_value": entry.options.get(CONF_AUTO_SURPLUS_ENTITY)
-                                or own_export_sensor(entry, hass)
-                            },
-                        ): vol.Any(
-                            None,
-                            selector.EntitySelector(
-                                selector.EntitySelectorConfig(domain="sensor")
-                            ),
-                        ),
-                        vol.Optional(
-                            CONF_AUTO_SOC_ENTITY,
-                            description={
-                                "suggested_value": entry.options.get(CONF_AUTO_SOC_ENTITY)
-                            },
-                        ): vol.Any(
-                            None,
-                            selector.EntitySelector(
-                                selector.EntitySelectorConfig(domain="sensor")
-                            ),
-                        ),
-                        vol.Optional(
-                            CONF_AUTO_GUARD_ENTITY,
-                            description={
-                                "suggested_value": entry.options.get(CONF_AUTO_GUARD_ENTITY)
-                            },
-                        ): vol.Any(
-                            None,
-                            selector.EntitySelector(
-                                selector.EntitySelectorConfig(
-                                    domain=["automation", "input_boolean", "switch"]
-                                )
-                            ),
-                        ),
-                    }
-                ),
-                {"collapsed": True},
-            ),
-            vol.Optional("auto_full"): section(
-                vol.Schema(
-                    {
-                        vol.Optional(
-                            CONF_AUTO_SOC_FULL,
-                            default=int(
-                                entry.options.get(CONF_AUTO_SOC_FULL, DEFAULT_AUTO_SOC_FULL_PCT)
-                            ),
-                        ): vol.All(vol.Coerce(int), vol.Range(min=20, max=100)),
-                    }
-                ),
-                {"collapsed": True},
-            ),
-            vol.Optional("auto_export"): section(
-                vol.Schema(
-                    {
-                        vol.Optional(
-                            CONF_AUTO_SURPLUS_START,
-                            default=float(
-                                entry.options.get(
-                                    CONF_AUTO_SURPLUS_START, DEFAULT_AUTO_SURPLUS_START_W
-                                )
-                            ),
-                        ): vol.All(vol.Coerce(float), vol.Range(min=200, max=30000)),
-                        vol.Optional(
-                            CONF_AUTO_SURPLUS_HOLD,
-                            default=int(
-                                entry.options.get(
-                                    CONF_AUTO_SURPLUS_HOLD, DEFAULT_AUTO_SURPLUS_HOLD_S
-                                )
-                            ),
-                        ): vol.All(vol.Coerce(int), vol.Range(min=0, max=3600)),
-                        vol.Optional(
-                            CONF_AUTO_SOC_MIN,
-                            default=int(
-                                entry.options.get(CONF_AUTO_SOC_MIN, DEFAULT_AUTO_SOC_MIN_PCT)
-                            ),
-                        ): vol.All(vol.Coerce(int), vol.Range(min=0, max=95)),
-                    }
-                ),
-                {"collapsed": True},
-            ),
-            vol.Optional("auto_behavior"): section(
-                vol.Schema(
-                    {
-                        vol.Optional(
-                            AUTO_SOLAR_ONLY,
-                            default=entry.options.get(CONF_AUTO_TARGET)
-                            == "pv",
-                        ): bool,
-                        vol.Optional(
-                            AUTO_WITHOUT_VEHICLE,
-                            default=entry.options.get(CONF_AUTO_NO_VEHICLE)
-                            == "allow_release",
-                        ): bool,
-                    }
-                ),
-                {"collapsed": True},
-            ),
-            vol.Optional("history"): section(
-                vol.Schema(
-                    {
-                        vol.Optional(
-                            CONF_HISTORY_ENABLED,
-                            default=entry.options.get(
-                                CONF_HISTORY_ENABLED, DEFAULT_HISTORY_ENABLED
-                            ),
-                        ): bool,
-                        vol.Optional(
-                            CONF_HISTORY_RETENTION_MONTHS,
-                            default=entry.options.get(
-                                CONF_HISTORY_RETENTION_MONTHS,
-                                DEFAULT_HISTORY_RETENTION_MONTHS,
-                            ),
-                        ): vol.All(int, vol.Range(min=0, max=600)),
-                    }
-                ),
-                {"collapsed": True},
-            ),
-            vol.Optional(
-                CONF_GRID_PRICE,
-                # A suggestion, not a default: an empty field must reach us as
-                # "no price" and switch the cost calculation off.
-                description={
-                    "suggested_value": entry.options.get(
-                        CONF_GRID_PRICE, DEFAULT_GRID_PRICE
-                    )
-                },
-            ): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=10))),
-            vol.Optional(
-                CONF_PV_PRICE,
-                description={
-                    "suggested_value": entry.options.get(
-                        CONF_PV_PRICE, DEFAULT_PV_PRICE
-                    )
-                },
-            ): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=10))),
         }
     )
+
+
+def options_schema(
+    entry: ConfigEntry, hass: Any = None, *, expand: set[str] | None = None
+) -> vol.Schema:
+    """Keep the most common task first and the technical settings out of the way."""
+    groups = {
+        "prices": _prices_schema(entry),
+        "solar": _solar_schema(entry),
+        "vehicle": _vehicle_schema(entry),
+        "tuning": _tuning_schema(entry),
+        "after_charge": after_charge_schema(entry),
+        "auto": _auto_schema(entry, hass),
+        "notify": notify_schema(entry, hass),
+        "history": _history_schema(entry),
+        "connection": _diagnostics_schema(entry, hass),
+    }
+    opened = {"prices"} if expand is None else expand
+    return vol.Schema({
+        vol.Optional(name): section(schema, {"collapsed": name not in opened})
+        for name, schema in groups.items()
+    })

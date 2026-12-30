@@ -72,7 +72,7 @@ def test_readme_debug_cadence_and_finish_conditions(claim):
 @pytest.mark.parametrize("language", ["strings", "de", "en"])
 def test_translated_debug_cadence_matches_poll_counter(language):
     path = COMPONENT / ("strings.json" if language == "strings" else f"translations/{language}.json")
-    description = json.loads(path.read_text())["options"]["step"]["init"]["data_description"]["debug_logging"]
+    description = json.loads(path.read_text())["options"]["step"]["init"]["sections"]["connection"]["data_description"]["debug_logging"]
     assert ("jeder dritten Abfrage" if language == "de" else "on every third poll that succeeds") in description
 
 
@@ -89,7 +89,7 @@ def test_readme_entity_examples_use_translated_names():
 @pytest.mark.parametrize("language", ["strings", "de", "en"])
 def test_connection_options_have_descriptions(language):
     path = COMPONENT / ("strings.json" if language == "strings" else f"translations/{language}.json")
-    descriptions = json.loads(path.read_text())["options"]["step"]["init"]["data_description"]
+    descriptions = json.loads(path.read_text())["options"]["step"]["init"]["sections"]["connection"]["data_description"]
     for key in ("scan_interval", "timeout", "enable_smart_meter_stream", "enable_evse_stream"):
         assert descriptions.get(key), key
 

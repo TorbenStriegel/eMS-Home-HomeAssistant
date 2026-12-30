@@ -53,26 +53,27 @@ Set `mode: queued`, not `single` – a slow push must not drop the next event.
 
 ## Built-in notification
 
-Under **Configure → Notifications** (collapsed) the integration can send the same
+Under **Configure → Notifications (optional)** (initially collapsed) the integration can send the same
 message itself:
 
 | Option | Meaning |
 |---|---|
-| **Send a notification** | Master switch, default **off** |
-| **Notify service** | e.g. `notify.mobile_app_pixel` (see *Developer tools → Actions*) |
-| **… when a charge starts** | short message with mode and price |
-| **… when a charge ends** | cost, energy, duration, grid/PV share |
-| **Vehicle sensor** | optional, its name appears in the title |
+| **Send notifications** | Master switch, default **off** |
+| **Notification service** | e.g. `notify.mobile_app_pixel` (see *Developer tools → Actions*) |
+| **Notify when charging starts** | short message with mode and price |
+| **Notify when charging ends** | cost, energy, duration, grid/PV share |
 
-German and English messages follow the Home Assistant language.
+The optional **Vehicle name sensor** is under
+[**Vehicle identification (optional)**](configuration.md#vehicle-identification-optional),
+not Notifications. Its state supplies the name in the title. German and English
+messages follow the Home Assistant language.
 
 Locking the wallbox after a charge used to be in this section. It is now under
 [**After charging**](configuration.md#after-charging), because it works without any message.
 
-The four Android extras are optional and use pickers, not free text: the channel is a
-dropdown with common names (a new one can still be typed), importance is a fixed list,
-the icon comes from the icon picker. iOS ignores `channel`/`importance` and uses the
-app's own settings. The title carries
+The Android extras are optional. Pick or type a channel name, choose the
+importance and icon, and enter a tag if you want messages to replace one
+another. iOS ignores `channel`/`importance` and uses the app's own settings. The title carries
 the car's name, the body shows cost with the counterfactual, energy, duration
 (`3 h 15 min`) and the grid/PV share.
 
@@ -117,7 +118,7 @@ left untouched. Without a finished session it falls back to sample values
 
 Everything the card shows is also available as entities, so a push message can
 report the result of a charge. First set the tariffs once under
-**Settings → Devices & Services → ABL eMS Home → Configure** (`grid_price`,
+**Settings → Devices & Services → ABL eMS Home → Configure → Electricity prices and costs** (`grid_price`,
 `pv_price`). The default is **0,35 €/kWh**, so the cost sensors work without any
 configuration; set `0` to disable them.
 
@@ -136,9 +137,8 @@ translated name suffixes used for newly created entities (existing IDs stay unch
 **Short top-ups are ignored.** The wallbox reports single samples of 0,11–0,27 kW
 every few minutes while a car is plugged in, which is not charging. A session
 therefore only counts when the car draws at least **1,0 kW for one minute** –
-shorter or weaker impulses neither start a cycle nor reset the figures. All three
-values are adjustable under *Configure → Charging detection* (collapsed by default,
-1,0 kW / 60 s / 0,35 kW).
+shorter or weaker impulses neither start a cycle nor reset the figures. Under *Configure → Charging detection (optional settings)*, adjust the minimum power,
+minimum time, idle time and standby threshold (defaults: 1.0 kW, 60 s, 300 s and 0.35 kW).
 
 The duration sensor reports the time the car **actually charged**, not the time it
 stayed plugged in – and it stops when the charge stops.

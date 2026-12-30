@@ -441,9 +441,9 @@ def test_unlocking_needs_the_wallbox_stream(monkeypatch):
     monkeypatch.setattr(
         EMSHomeOptionsFlow, "async_show_form", lambda self, **kw: seen.update(kw) or {"type": "form"}
     )
-    form = {"enable_evse_stream": False}
+    form = {"connection": {"enable_evse_stream": False}}
     assert submit({}, {**form, "after_charge": {"lock_after_charge": True, "unlock_after_unplug": "pv"}})["type"] == "form"
-    assert seen["errors"] == {"enable_evse_stream": "unlock_needs_evse"}
+    assert seen["errors"] == {"connection": "unlock_needs_evse"}
     assert submit({}, {**form, "after_charge": {"lock_after_charge": True}})["type"] != "form"
     assert submit({}, {**form, "after_charge": {"unlock_after_unplug": "pv"}})["type"] != "form"
 

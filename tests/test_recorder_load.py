@@ -616,12 +616,16 @@ def _hass_with_boxes(boxes):
     return SimpleNamespace(data={DOMAIN: {"e1": {DATA_COORDINATOR: coord}}})
 
 
+def _connection(entry, hass=None):
+    return options_schema(entry, hass).schema["connection"].schema
+
+
 def _fields(schema) -> list[str]:
     return [str(key) for key in schema.schema]
 
 
 def test_live_interval_field_defaults_to_five_seconds():
-    schema = options_schema(_entry())
+    schema = _connection(_entry())
     assert "live_update_interval" in _fields(schema)
     result = schema({"scan_interval": 20, "timeout": 10})
     assert result["live_update_interval"] == 5
@@ -633,8 +637,8 @@ def test_live_interval_field_defaults_to_five_seconds():
 @pytest.mark.parametrize("boxes", [[], [{"uuid": "a", "serial": "1"}]])
 def test_no_wallbox_field_with_a_single_wallbox(boxes):
     assert wallbox_choices(_entry(), _hass_with_boxes(boxes)) is None
-    assert "wallbox" not in _fields(options_schema(_entry(), _hass_with_boxes(boxes)))
-    assert "wallbox" not in _fields(options_schema(_entry()))
+    assert "wallbox" not in _fields(_connection(_entry(), _hass_with_boxes(boxes)))
+    assert "wallbox" not in _fields(_connection(_entry()))
 
 
 def test_the_wallbox_field_lists_every_box():
@@ -643,7 +647,7 @@ def test_the_wallbox_field_lists_every_box():
     assert [c["value"] for c in choices] == ["auto", "a", "b"]
     assert choices[1]["label"] == "SN 10398766 · a"
     assert choices[2]["label"] == "b"
-    schema = options_schema(_entry(), hass)
+    schema = _connection(_entry(), hass)
     assert "wallbox" in _fields(schema)
     assert schema({"scan_interval": 20, "timeout": 10})["wallbox"] == "auto"
     assert schema({"scan_interval": 20, "timeout": 10, "wallbox": "b"})["wallbox"] == "b"
@@ -661,7 +665,7 @@ def _save(options, submitted, hass=None):
         config_entries=SimpleNamespace(async_get_known_entry=lambda _: entry), data={}
     )
     flow.handler = entry.entry_id
-    validated = options_schema(entry, hass)({"scan_interval": 20, "timeout": 10, **submitted})
+    validated = options_schema(entry, hass)({"connection": submitted})
     return asyncio.run(flow.async_step_init(validated))["data"]
 
 
@@ -681,7 +685,7 @@ def test_new_fields_have_labels_in_every_language():
     texts = {}
     for relative in ("strings.json", "translations/en.json", "translations/de.json"):
         document = json.loads((COMPONENT / relative).read_text("utf-8"))
-        step = document["options"]["step"]["init"]
+        step = document["options"]["step"]["init"]["sections"]["connection"]
         for field in ("live_update_interval", "wallbox"):
             assert step["data"][field], (relative, field)
             assert step["data_description"][field], (relative, field)

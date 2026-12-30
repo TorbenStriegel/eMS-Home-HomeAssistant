@@ -60,37 +60,118 @@
   "options": {
     "step": {
       "init": {
-        "title": "eMS Home Optionen",
-        "description": "Die Livestreams (WebSocket) sorgen für die Echtzeitwerte. Nur zur Fehlersuche deaktivieren.",
-        "data": {
-          "scan_interval": "Abfrageintervall (Sekunden)",
-          "timeout": "Zeitlimit pro Anfrage (Sekunden)",
-          "live_update_interval": "Aktualisierung der Livewerte (Sekunden)",
-          "enable_smart_meter_stream": "Smart-Meter-Livestream",
-          "enable_evse_stream": "Wallbox-Livestream",
-          "wallbox": "Wallbox",
-          "grid_price": "Netzpreis (€/kWh) – leer = keine Kostenberechnung",
-          "pv_price": "Wert des eigenen PV-Stroms (€/kWh)",
-          "pv_power_entity": "PV-Erzeugung (Sensor, optional)",
-          "battery_power_entity": "Batterie-Entladung (Sensor, optional)",
-          "pv_only_savings": "Nur direkten PV-Strom als Ersparnis zählen",
-          "debug_logging": "Ausführliches Logging (Debug)",
-          "vehicle_entity": "Fahrzeug-Sensor (optional)"
-        },
+        "title": "eMS Home einstellen",
+        "description": "Prüfe zuerst deine Strompreise. Öffne danach nur die Bereiche, die du anpassen möchtest.",
         "sections": {
-          "tuning": {
-            "name": "Erkennung von Ladevorgängen (optional)",
+          "prices": {
+            "name": "Strompreise und Energiekosten",
             "data": {
-              "min_cycle_power": "ab welcher Leistung gilt es als Laden (kW)",
-              "min_cycle_seconds": "… und mindestens so lange (Sekunden)",
-              "noise_floor": "darunter wird gar nichts gezählt (kW)",
-              "idle_end_seconds": "Ladeende erkennen (Sekunden)"
+              "grid_price": "Netzstrompreis (€/kWh)",
+              "pv_price": "Wert des eigenen Solarstroms (€/kWh)"
             },
             "data_description": {
-              "min_cycle_power": "Die Wallbox meldet im angesteckten Zustand immer wieder kurz 0,1–0,3 kW. Erst ab diesem Wert beginnt ein neuer Ladevorgang.",
-              "min_cycle_seconds": "So lange muss die Leistung anliegen, damit ein kurzer Impuls nicht als Ladevorgang zählt.",
-              "noise_floor": "Alles darunter gilt als Standby-Rauschen und fließt weder in Energie noch in Kosten ein.",
-              "idle_end_seconds": "So lange darf keine Leistung mehr fließen, bis der Ladevorgang als beendet gilt – auch wenn das Auto angesteckt bleibt (voller Akku). Standard: 300 s."
+              "grid_price": "Trage deinen Arbeitspreis ein, z. B. 0,35 für 35 Cent. Leer oder 0 schaltet die Kostenberechnung aus. Gespeicherte Ladungen bleiben unverändert.",
+              "pv_price": "Mit 0 gilt eigener Strom als kostenlos. Alternativ kannst du hier die entgangene Einspeisevergütung eintragen."
+            }
+          },
+          "solar": {
+            "name": "Photovoltaik und Batteriespeicher (optional)",
+            "data": {
+              "pv_power_entity": "PV-Erzeugung",
+              "battery_power_entity": "Entladeleistung des Hausakkus",
+              "pv_only_savings": "Nur direkten PV-Strom als Ersparnis zählen"
+            },
+            "data_description": {
+              "pv_power_entity": "Aktuelle Leistung deiner Solaranlage in W oder kW. Wähle die gesamte Erzeugung, nicht die Einspeisung ins Netz.",
+              "battery_power_entity": "Leistung in W oder kW, positiv beim Entladen. Negative Werte beim Laden zählen nicht. Ohne Hausakku leer lassen.",
+              "pv_only_savings": "Aus: Auch Strom aus dem Hausakku zählt als eigener Strom. An: Nur die aktuelle PV-Erzeugung zählt. Den Rest, einschließlich Akkustrom, berechnet die Integration zum Netzpreis. Dafür brauchst du den PV-Sensor."
+            }
+          },
+          "vehicle": {
+            "name": "Fahrzeugerkennung (optional)",
+            "data": {
+              "vehicle_entity": "Sensor für den Fahrzeugnamen"
+            },
+            "data_description": {
+              "vehicle_entity": "Wähle einen Sensor, dessen Zustand der Name des ladenden Autos ist. Die Karte, die Ladehistorie und die Benachrichtigungen nutzen diesen Namen. Wechselt er während des Ladens, zählt das Fahrzeug mit dem höchsten Energieanteil."
+            }
+          },
+          "tuning": {
+            "name": "Erkennung von Ladevorgängen (optional anpassen)",
+            "data": {
+              "min_cycle_power": "Mindestleistung zum Ladestart (kW)",
+              "min_cycle_seconds": "Mindestdauer zum Ladestart (Sekunden)",
+              "idle_end_seconds": "Wartezeit bis zum Ladeende (Sekunden)",
+              "noise_floor": "Standby-Grenze (kW)"
+            },
+            "data_description": {
+              "min_cycle_power": "Ab dieser Leistung kann ein neuer Ladevorgang beginnen. Standard: 1 kW.",
+              "min_cycle_seconds": "Die Mindestleistung muss so lange am Stück anliegen. Kurze Leistungsspitzen zählen nicht. Standard: 60 Sekunden.",
+              "idle_end_seconds": "Bleibt das Auto angesteckt, endet die Ladung nach dieser Zeit ohne Leistung über der Standby-Grenze. Standard: 300 Sekunden (5 Minuten). Die Prüfung erfolgt im Abfrageintervall.",
+              "noise_floor": "Leistungen bis einschließlich dieses Werts zählen weder für die Energie noch für die Ladedauer. Standard: 0,35 kW."
+            }
+          },
+          "after_charge": {
+            "name": "Verhalten nach Ladeende (optional)",
+            "data": {
+              "lock_after_charge": "Wallbox nach Ladeende automatisch sperren",
+              "unlock_after_unplug": "Lademodus nach dem Abstecken"
+            },
+            "data_description": {
+              "lock_after_charge": "Verhindert, dass das angesteckte Auto erneut lädt. Standardmäßig gilt die Ladung bei der ersten Abfrage nach 5 Minuten ohne Ladeleistung als beendet. Die Sperre betrifft das Laden, nicht den Stecker.",
+              "unlock_after_unplug": "Bei aktivierter Ladesperre wechselt die Wallbox etwa 10 Sekunden nach dem Abziehen in den gewählten Modus. Manuelle Sperren bleiben bestehen. Ziehst du das Kabel während des Ladens ab, erfolgt der Wechsel ohne Sperre, sobald das Ladeende bestätigt ist (standardmäßig nach etwa 1 Minute). Für den Wechsel muss der Wallbox-Livestream aktiv sein."
+            }
+          },
+          "auto": {
+            "name": "Automatische Ladefreigabe bei PV-Überschuss (optional)",
+            "data": {
+              "auto_charge_enabled": "Automatische Ladefreigabe einrichten",
+              "auto_surplus_entity": "Einspeiseleistung",
+              "auto_soc_entity": "Ladestand des Hausakkus (optional)",
+              "auto_guard_entity": "Vorrang für andere Steuerung (optional)",
+              "auto_soc_full_pct": "Weg 1: Hausakku mindestens (%)",
+              "auto_surplus_start_w": "Weg 2: Einspeisung mindestens (W)",
+              "auto_surplus_hold_s": "Weg 2: Dauer der Einspeisung (Sekunden)",
+              "auto_soc_min_pct": "Weg 2: Hausakku über (%)",
+              "auto_solar_only": "Nach der Freigabe nur mit Solarstrom laden",
+              "auto_release_without_vehicle": "Auch ohne angestecktes Auto freigeben"
+            },
+            "data_description": {
+              "auto_charge_enabled": "Erstellt einen Schalter und zwei Sensoren. Erst wenn du „Automatik“ auf der Karte einschaltest, sperrt die Wallbox und stoppt eine laufende Ladung. Weg 1 oder Weg 2 gibt das Laden dann einmalig frei.",
+              "auto_surplus_entity": "Erforderlich für beide Wege. Wähle einen Sensor in W oder kW, der bei Einspeisung positive Werte meldet. Der Sensor „Einspeiseleistung“ dieser Integration wird vorgeschlagen, wenn du ihn am Gerät aktivierst.",
+              "auto_soc_entity": "Ladestand in Prozent, nicht der des Autos. Ohne diesen Sensor gilt nur Weg 2, ohne Mindestladestand.",
+              "auto_guard_entity": "Wähle z. B. eine andere Automation. Ist sie eingeschaltet, unbekannt oder nicht erreichbar, ändert die Ladefreigabe den Modus nicht.",
+              "auto_soc_full_pct": "Nur mit Akku-Sensor. Ab diesem Ladestand ist keine Mindesteinspeisung nötig. Der Einspeisesensor muss trotzdem einen gültigen Wert liefern.",
+              "auto_surplus_start_w": "Trage den Schwellwert in Watt ein, auch wenn der Sensor kW meldet. Der eingestellte Wert reicht aus.",
+              "auto_surplus_hold_s": "Die Einspeisung muss so lange am Stück ausreichen. Fällt sie darunter oder fehlen Messwerte, beginnt die Wartezeit neu. 0 bedeutet keine Wartezeit.",
+              "auto_soc_min_pct": "Nur mit Akku-Sensor. Bei oder unter diesem Wert beginnt die Wartezeit neu. Der Wert muss niedriger sein als bei Weg 1. Nach der Freigabe wird er nicht mehr geprüft.",
+              "auto_solar_only": "Aus: Hybrid mit möglichem Netzanteil. An: PV-Modus. Der Lademodus nach dem Abstecken ist davon unabhängig.",
+              "auto_release_without_vehicle": "Aus: Die Automatik wartet auf ein Auto. An: Die einmalige Freigabe kann bereits vor dem Anstecken erfolgen."
+            }
+          },
+          "notify": {
+            "name": "Benachrichtigungen (optional)",
+            "data": {
+              "notify_enabled": "Benachrichtigungen senden",
+              "notify_service": "Benachrichtigungsdienst",
+              "notify_on_start": "Bei Ladestart benachrichtigen",
+              "notify_on_finish": "Bei Ladeende benachrichtigen",
+              "notify_channel": "Kategorie oder Kanal (Android)",
+              "notify_importance": "Wichtigkeit (Android)",
+              "notify_icon": "Symbol",
+              "notify_tag": "Gruppe (Tag)",
+              "notify_test": "Beim Speichern Testnachricht senden"
+            },
+            "data_description": {
+              "notify_enabled": "Aus lassen, wenn dir schon eine eigene Automation Nachrichten zum Laden schickt. Sonst erhältst du sie doppelt.",
+              "notify_service": "Wähle das Ziel für deine Nachrichten, z. B. die Home Assistant-App auf deinem Smartphone.",
+              "notify_on_start": "Kurze Nachricht mit Lademodus und Strompreis.",
+              "notify_on_finish": "Zeigt Dauer, Energie, Kosten und die Aufteilung nach Netz- und PV-Strom.",
+              "notify_channel": "Gib dem Kanal einen Namen, z. B. „Auto“. So kannst du ihn auf dem Smartphone separat stummschalten. Leer nutzt den Standardkanal.",
+              "notify_importance": "Bestimmt, wie auffällig Android auf eine neue Nachricht hinweist. Die Einstellungen des Kanals auf dem Smartphone haben Vorrang.",
+              "notify_icon": "Symbol der Benachrichtigung, z. B. mdi:ev-station.",
+              "notify_tag": "Nachrichten mit demselben Tag ersetzen einander, statt sich zu stapeln.",
+              "notify_test": "Verwendet die Werte der letzten Ladung. Auch Automationen für das Ladeende können auf das Testereignis reagieren."
             }
           },
           "history": {
@@ -100,117 +181,39 @@
               "history_retention_months": "Einzelne Ladevorgänge aufbewahren (Monate)"
             },
             "data_description": {
-              "history_enabled": "Standard: an. Speichert abgeschlossene Ladevorgänge lokal, einschließlich optionaler Fahrzeugnamen. Aus schaltet die Aufzeichnung ab; fehlende Vorgänge werden später nicht nachgetragen.",
-              "history_retention_months": "Ganze Zahl von 0 bis 600, Standard: 60 Monate. 0 = unbegrenzt. Ältere Einzelvorgänge werden zu Monatsarchiven zusammengefasst; Summen bleiben erhalten, Einzelheiten gehen unwiederbringlich verloren."
+              "history_enabled": "Speichert abgeschlossene Ladevorgänge samt Fahrzeugnamen lokal. Während einer Pause werden keine Ladungen aufgezeichnet oder später nachgetragen.",
+              "history_retention_months": "0 = unbegrenzt. Standard: 60 Monate. Ältere Ladungen werden zu Monatssummen zusammengefasst. Die einzelnen Einträge lassen sich danach nicht wiederherstellen."
             }
           },
-          "notify": {
-            "name": "Benachrichtigungen (optional)",
+          "connection": {
+            "name": "Verbindung und Diagnose (erweitert)",
             "data": {
-              "notify_enabled": "Benachrichtigung senden",
-              "notify_service": "Notify-Dienst",
-              "notify_test": "Testnachricht jetzt senden",
-              "notify_on_start": "… beim Start eines Ladevorgangs",
-              "notify_on_finish": "… am Ende eines Ladevorgangs",
-              "notify_channel": "Kategorie / Kanal (Android)",
-              "notify_importance": "Wichtigkeit (Android)",
-              "notify_icon": "Symbol",
-              "notify_tag": "Gruppe (Tag)"
+              "scan_interval": "Abfrageintervall (Sekunden)",
+              "timeout": "Zeitlimit pro Anfrage (Sekunden)",
+              "live_update_interval": "Aktualisierung der Livewerte (Sekunden)",
+              "enable_smart_meter_stream": "Livestream des Stromzählers",
+              "enable_evse_stream": "Wallbox-Livestream",
+              "wallbox": "Wallbox auswählen",
+              "debug_logging": "Ausführliche Protokollierung (Debug)"
             },
             "data_description": {
-              "notify_enabled": "Standard: aus. Alternativ die Events ems_home_charging_started / _finished in einer Automation nutzen – dann hier aus lassen, sonst kommen zwei Nachrichten.",
-              "notify_service": "Alle Dienste, die deine Instanz kennt – z. B. notify.mobile_app_pixel.",
-              "notify_test": "Schickt beim Speichern sofort eine Beispielnachricht mit den letzten Ladevorgangs-Werten an den Dienst oben. Nichts wird am Gerät verändert.",
-              "notify_on_start": "Kurze Nachricht mit Modus und Preis.",
-              "notify_on_finish": "Kosten, geladene Energie, Dauer und Netz/PV-Anteil.",
-              "notify_channel": "Name des Benachrichtigungskanals, z. B. „Auto“ oder „Solar“. Leer = Standardkanal des Handys. Der Kanal lässt sich danach in der Companion-App einzeln stummschalten.",
-              "notify_importance": "min = lautlos, low = leise, default = normal, high = mit Ton oben, max = mit Vollbild-Hinweis.",
-              "notify_icon": "Icon, das in der Benachrichtigung erscheint, z. B. mdi:ev-station.",
-              "notify_tag": "Meldungen mit gleichem Tag ersetzen sich gegenseitig, statt sich zu stapeln."
-            }
-          },
-          "after_charge": {
-            "name": "Nach dem Laden (optional)",
-            "data": {
-              "lock_after_charge": "Nach Ladeende Wallbox sperren",
-              "unlock_after_unplug": "Beim Abstecken wieder entsperren"
-            },
-            "data_description": {
-              "lock_after_charge": "Schaltet die Wallbox auf „Gesperrt“, sobald ein Ladevorgang endet. Praktisch, wenn danach niemand einfach weiterladen soll. Standard: aus.",
-              "unlock_after_unplug": "Sobald das Kabel vom Auto abgezogen ist, schaltet die Wallbox in diesen Modus und ist bereit für die nächste Ladung. Wirkt nur zusammen mit dem Schalter darüber: Hast du selbst gesperrt, bleibt sie gesperrt. Steckst du schon während des Ladens ab, wird nicht gesperrt, sondern gleich dieser Modus eingestellt. Braucht den Livestream der Wallbox."
-            }
-          },
-          "auto": {
-            "name": "Automatische Ladefreigabe (optional)",
-            "data": {
-              "auto_charge_enabled": "Automatische Freigabe einrichten",
-              "auto_surplus_entity": "Einspeiseleistung (Sensor)",
-              "auto_soc_entity": "Hausakku-Ladestand (Sensor, optional)",
-              "auto_guard_entity": "Fremde Steuerung hat Vorrang (Entität)"
-            },
-            "data_description": {
-              "auto_charge_enabled": "Legt einen Schalter, einen Statussensor und einen Problemsensor am Gerät an. Damit wird die Funktion verfügbar, eine Freigabe startet erst, wenn du die Automatik einschaltest. Standard aus.",
-              "auto_surplus_entity": "Was ins Netz fließt, positiv bei Einspeisung, in W oder kW. Der Sensor „Einspeiseleistung“ dieser Integration passt; er ist ab Werk deaktiviert. Aktiviere ihn in den Entitäten des Geräts, dann wird er hier vorgeschlagen. Nicht die PV-Produktion und kein Netzsensor, der Einspeisung negativ meldet.",
-              "auto_soc_entity": "Ladestand des Hausakkus in %, nicht des Autos. Ohne Hausakku leer lassen: dann zählt nur Weg 2, ohne seine Akku-Bedingung.",
-              "auto_guard_entity": "Solange diese Entität an, unbekannt, nicht verfügbar oder nicht vorhanden ist, schreibt die Automatik nichts. Eine alte Automation vor dem Umstieg ausschalten."
-            }
-          },
-          "auto_full": {
-            "name": "Weg 1: Hausakku geladen – nur mit Akku-Sensor (optional anpassen)",
-            "data": {
-              "auto_soc_full_pct": "Freigabe, wenn der Hausakku mindestens (%)"
-            },
-            "data_description": {
-              "auto_soc_full_pct": "Gibt sofort frei, ohne auf Einspeisung zu warten; der Einspeise-Sensor muss trotzdem einen Wert liefern. Gilt ab genau diesem Wert; 100 wartet auf einen ganz vollen Akku. Ohne Akku-Sensor ist dieser Weg aus."
-            }
-          },
-          "auto_export": {
-            "name": "Weg 2: genug Einspeisung (optional anpassen)",
-            "data": {
-              "auto_surplus_start_w": "Einspeisung mindestens (W)",
-              "auto_surplus_hold_s": "… ohne Unterbrechung für (s)",
-              "auto_soc_min_pct": "… solange der Hausakku über (%)"
-            },
-            "data_description": {
-              "auto_surplus_start_w": "Immer in Watt, auch wenn der Sensor kW meldet. Gilt ab genau diesem Wert.",
-              "auto_surplus_hold_s": "Fällt die Einspeisung unter die Schwelle, fehlt ein Wert oder ist das Auto länger als eine Minute abgesteckt, beginnt die Wartezeit neu. 0 gibt beim ersten Messwert frei.",
-              "auto_soc_min_pct": "Weg 2 zählt nur, solange der Akku über diesem Wert liegt; bei oder unter dem Wert beginnt die Wartezeit neu. Weg 1 begrenzt er nie, der liegt immer höher. Nach der Freigabe wird der Akku nicht mehr geprüft. Ohne Akku-Sensor ohne Wirkung."
-            }
-          },
-          "auto_behavior": {
-            "name": "Verhalten bei der Freigabe (optional anpassen)",
-            "data": {
-              "auto_solar_only": "Nach der Freigabe nur mit Solarstrom laden (PV)",
-              "auto_release_without_vehicle": "Auch ohne angestecktes Fahrzeug freigeben"
-            },
-            "data_description": {
-              "auto_solar_only": "Aus: Hybrid, schneller, mit Netzanteil (die PV-Quote legt den Mindestanteil Sonne fest). An: der PV-Modus der Wallbox, nur Solarstrom.",
-              "auto_release_without_vehicle": "Aus: der Auftrag wartet auf das Auto. An: der Stecker wird nicht geprüft; die Freigabe kann verbraucht sein, bevor das Auto kommt."
+              "scan_interval": "Wie oft die Integration das Gerät abfragt und das Ladeende prüft. Standard: 20 Sekunden. Die Livestreams laufen unabhängig davon.",
+              "timeout": "So lange wartet die Integration auf eine Antwort vom eMS Home. Standard: 10 Sekunden.",
+              "live_update_interval": "Kürzere Abstände aktualisieren die Karte schneller, vergrößern aber die Datenbank. Standard: 5 Sekunden. Anstecken, Abstecken und Statuswechsel werden sofort gemeldet.",
+              "enable_smart_meter_stream": "Liefert die aktuellen Zählerwerte. Nur zur Fehlersuche ausschalten, sonst fehlen die Messwerte des Zählers.",
+              "enable_evse_stream": "Liefert den Fahrzeugstatus. Der Livestream muss eingeschaltet bleiben, damit die Wallbox nach dem Abstecken automatisch entsperren kann.",
+              "wallbox": "Bei mehreren Wallboxen folgen die Sensoren und die Ladeerkennung dieser Auswahl. Automatisch: die erste Wallbox, die eine Seriennummer meldet.",
+              "debug_logging": "Protokolliert die empfangenen Daten und bei jeder dritten Abfrage, sofern sie gelingt, den Zustand beider Livestreams. Zusätzliche Zähler vergrößern die Datenbank. Nach der Fehlersuche wieder ausschalten."
             }
           }
-        },
-        "data_description": {
-          "scan_interval": "Abstand zwischen HTTP-Abfragen (3–600 s, Standard: 20 s). Livestreams liefern unabhängig davon Daten.",
-          "timeout": "Zeitlimit pro HTTP-Anfrage (3–60 s, Standard: 10 s).",
-          "live_update_interval": "Wie oft die Livewerte (Netzleistung, Zählerstand, Wallbox) an Home Assistant gehen (1–60 s, Standard: 5 s). Jede Änderung landet in der Datenbank: Kürzere Abstände machen die Karte schneller, lassen die Datenbank aber stärker wachsen. Anstecken, Abstecken und Statuswechsel werden immer sofort übertragen.",
-          "enable_smart_meter_stream": "Livewerte des Smart Meters empfangen. Ohne Stream sind die zugehörigen Zählersensoren nicht verfügbar.",
-          "enable_evse_stream": "Livewerte der Wallbox empfangen. Ohne Stream sind die zugehörigen Wallboxsensoren nicht verfügbar.",
-          "wallbox": "Erscheint nur, wenn mehrere Wallboxen an diesem eMS Home hängen. Die Wallbox-Entitäten und die Ladeerkennung folgen dieser Box. Automatisch: die erste Box, die eine Seriennummer meldet.",
-          "pv_power_entity": "Was die Solaranlage gerade produziert, in W oder kW – z. B. sensor.solar_power_total_w. Verbessert die Netz/PV-Aufteilung.",
-          "battery_power_entity": "Was die Batterie gerade abgibt, in W oder kW – z. B. sensor.battery_discharge_power_w. Positiv beim Entladen; negative Werte (Laden) werden ignoriert. Zählt wie PV-Strom, außer der Schalter darunter ist an.",
-          "pv_only_savings": "Aus: Strom aus dem Hausakku zählt wie PV-Strom. An: Nur was der PV-Sensor in diesem Moment meldet, gilt als PV-Strom; alles andere, auch der Hausakku, zählt als Netzstrom zum Netzpreis. Braucht den PV-Sensor. Gilt ab jetzt, gespeicherte Ladungen bleiben unverändert.",
-          "grid_price": "Voreingestellt 0,35 €/kWh. Feld leeren, wenn keine Kosten berechnet werden sollen.",
-          "pv_price": "0 = eigener Solarstrom gilt als kostenlos",
-          "debug_logging": "Schreibt bei jeder dritten Abfrage, sofern diese erfolgreich ist, den Zustand beider Streams (bei 20 s Abfrageintervall ungefähr jede Minute) und alle Empfangsdetails ins Protokoll. Hilft bei Verbindungsabbrüchen, kostet aber CPU und füllt das Log. Standard: aus. Zusätzlich speichert es die Stream-Zähler an den beiden Livestream-Sensoren und die Sitzungszeit der Wallbox am Ladeenergie-Sensor. Diese Werte ändern sich alle paar Sekunden und vergrößern die Datenbank – nach der Fehlersuche wieder ausschalten.",
-          "vehicle_entity": "Sensor, dessen Zustand der Fahrzeugname ist – z. B. sensor.aktuelles_ladefahrzeug. Erscheint auf der Karte und in Benachrichtigungen. Eine Ladung zählt für das Auto, das den größten Teil der Energie geladen hat; ein Sensor, der beim Anstecken oder Abstecken ein paar Sekunden falsch steht, schadet nicht."
         }
       }
     },
     "error": {
-      "auto_needs_source": "Bitte einen Einspeise-Sensor wählen, sonst hat die Automatik nichts zu beobachten.",
-      "auto_bad_thresholds": "Der Hausakku-Wert von Weg 2 muss unter dem Wert von Weg 1 liegen.",
-      "pv_only_needs_pv": "Bitte den Sensor für die PV-Erzeugung wählen: Ohne ihn lässt sich PV-Strom nicht vom Hausakku unterscheiden.",
-      "unlock_needs_evse": "Das Entsperren braucht den Livestream der Wallbox: Nur er meldet, dass das Auto abgesteckt wurde."
+      "auto_needs_source": "Wähle einen Sensor für die Einspeiseleistung, um die automatische Ladefreigabe einzurichten.",
+      "auto_bad_thresholds": "Der Mindestladestand in Weg 2 muss unter dem Ladestand für Weg 1 liegen.",
+      "pv_only_needs_pv": "Wähle einen Sensor für die PV-Erzeugung oder schalte „Nur direkten PV-Strom als Ersparnis zählen“ aus.",
+      "unlock_needs_evse": "Schalte den Wallbox-Livestream ein oder wähle unter „Verhalten nach Ladeende“ die Option „Gesperrt lassen“."
     }
   },
   "entity": {
@@ -440,10 +443,10 @@
   "selector": {
     "unlock_after_unplug": {
       "options": {
-        "stay_locked": "Nein, gesperrt lassen",
-        "hybrid": "Ja, im Modus Hybrid",
-        "pv": "Ja, im Modus PV",
-        "grid": "Ja, im Modus Netz"
+        "stay_locked": "Gesperrt lassen",
+        "grid": "Netz",
+        "hybrid": "Hybrid",
+        "pv": "PV"
       }
     },
     "wallbox": {

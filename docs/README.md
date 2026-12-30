@@ -14,7 +14,7 @@ covers installation and a short feature list.
 
 ## Reference
 
-- [Configuration and options](configuration.md), including the automatic release
+- [Configuration and options](configuration.md): the nine Configure sections in dialog order, with after-charging and automatic-release details
 - [The card](card.md)
 - [Entities](entities.md)
 - [Charging history](history.md)
